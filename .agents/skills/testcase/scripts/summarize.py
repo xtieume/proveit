@@ -148,6 +148,11 @@ def norm(key):
     return key.strip().casefold()
 
 
+def _split_reqs(cell):
+    """Split a Req cell (`R1, R2`) the same way goalrun's report.py splits it."""
+    return [p.strip() for p in re.split(r"[,;/+]", cell) if p.strip()]
+
+
 def suppressions(text):
     """Return ({key: reason}, problems) for the coverage-ok comments in the file.
 
@@ -249,9 +254,10 @@ def coverage(headers, rows, suppressed):
 
     by_req = {}
     for row in live:
-        req = get(row, i_req)
-        if req and norm(req) != "reg":
-            by_req.setdefault(norm(req), (req, set()))[1].add(get(row, i_cat))
+        cat = get(row, i_cat)
+        for req in _split_reqs(get(row, i_req)):
+            if norm(req) != "reg":
+                by_req.setdefault(norm(req), (req, set()))[1].add(cat)
 
     for key, (req, cats) in by_req.items():
         if cats & RISK_CATEGORIES:
@@ -280,7 +286,7 @@ def read_requirements(path):
     """Requirement IDs, one per line. '#' comments and 'ID: description' both fine.
     Duplicates keep their first occurrence."""
     ids, seen = [], set()
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:
         for line in f:
             line = line.strip()
             if line and not line.startswith("#"):
@@ -299,8 +305,7 @@ def requirement_coverage(headers, rows, req_ids):
     """
     i_req = col(headers, "req", "requirement")
     # one case may trace to several requirements (`R1, R2`), split as goalrun's report splits them
-    cells = [[p.strip() for p in re.split(r"[,;/+]", get(r, i_req)) if p.strip()]
-             for r in live_rows(headers, rows)]
+    cells = [_split_reqs(get(r, i_req)) for r in live_rows(headers, rows)]
     counts = Counter(norm(p) for parts in cells for p in parts)
     listed = {norm(r) for r in req_ids}
 
@@ -591,6 +596,25 @@ def selfcheck():
     assert get(s_rows[-1], col(s_head, "req")) == "R9", s_rows[-1]
     assert lint(s_head, s_rows) == [p for p in lint(*parse_table(SAMPLE))], "swapped row must not add lint noise"
 
+    # Shared Req cells (`R1, R2`) contribute risk coverage to every listed requirement,
+    # matching requirement_coverage() and goalrun's report.py.
+    shared_cov_head = ["ID", "Req", "Category", "Priority", "Evidence"]
+    shared_cov_rows = [
+        ["TC-S-001", "R1", "Positive", "P0", "—"],
+        ["TC-S-002", "R1, R2", "Boundary", "P1", "—"],
+    ]
+    cov, _ = coverage(shared_cov_head, shared_cov_rows, {})
+    assert cov == [], cov
+
+    # UTF-8 BOM files match goalrun.py and report.py (`utf-8-sig`).
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", encoding="utf-8-sig", delete=False) as f:
+        f.write("R1: first\nR2\n")
+        bom_req = f.name
+    try:
+        assert read_requirements(bom_req) == ["R1", "R2"], read_requirements(bom_req)
+    finally:
+        os.unlink(bom_req)
+
     print("selfcheck ok")
 
 
@@ -612,9 +636,9 @@ def main():
 
     if args.diff:
         old, new = args.diff
-        with open(old, encoding="utf-8") as f:
+        with open(old, encoding="utf-8-sig") as f:
             old_text = f.read()
-        with open(new, encoding="utf-8") as f:
+        with open(new, encoding="utf-8-sig") as f:
             new_text = f.read()
         report, problems = diff_tables(old_text, new_text)
         if report:
@@ -628,7 +652,7 @@ def main():
     if not args.file:
         ap.error("file is required (or use --selfcheck / --diff)")
 
-    with open(args.file, encoding="utf-8") as f:
+    with open(args.file, encoding="utf-8-sig") as f:
         text = f.read()
     headers, rows = parse_table(text)
 
