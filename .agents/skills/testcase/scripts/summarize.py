@@ -8,6 +8,7 @@ So is deciding whether the table is actually risk-covering or just happy-path he
     python3 summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt"
     python3 summarize.py "$TESTCASES" --csv "$TESTCASE_DIR/out.csv"
     python3 summarize.py --diff "$TESTCASE_DIR/previous.md" "$TESTCASES"
+    python3 summarize.py "$TESTCASES" --rounds "$TESTCASE_DIR/rounds.md"
     python3 summarize.py --selfcheck
 """
 
@@ -47,6 +48,12 @@ VAGUE = [
 #   <!-- coverage-ok: R7 — label is display-only, there is no invalid input -->
 SUPPRESS_RE = re.compile(r"<!--\s*coverage-ok:(?P<body>.*?)-->", re.DOTALL)
 SUPPRESS_SPLIT = re.compile(r"\s+(?:—|–|-{1,2})\s+")
+
+# Second-pass round log. A loop still finding gaps after this many rounds in a row is
+# patching symptoms of a shared cause, so it must stop and ask before another round.
+MATERIAL_ROUND_LIMIT = 5
+ROUND_STATUSES = {"merged", "converged", "escalated", "incomplete"}
+LOOP_ENDS = {"converged", "escalated", "incomplete"}
 
 
 def _cells(line):
@@ -385,6 +392,90 @@ def diff_tables(old_text, new_text):
     return "\n".join(out), problems
 
 
+def _int(cell):
+    try:
+        return int(cell.strip())
+    except ValueError:
+        return None
+
+
+def read_round_log(text):
+    """Return the rows of the first table with Round and Status columns, as dicts."""
+    for block in _blocks(text):
+        if len(block) < 3 or not _is_separator(block[1]):
+            continue
+        headers = [h.lower() for h in _cells(block[0])]
+        if "round" in headers and "status" in headers:
+            return [dict(zip(headers, _cells(l))) for l in block[2:]]
+    return None
+
+
+def check_rounds(headers, rows, log_text):
+    """Return (report, problems) for the second-pass round log against the table.
+
+    The loop has no fixed cap, but it has three ways to end — converged, escalated,
+    incomplete — and the log must show which. A case whose expected result changed in
+    two rounds is oscillating: the requirement is ambiguous, so it is frozen as TBD for
+    the owner instead of being rewritten a third time.
+    """
+    log = read_round_log(log_text)
+    if not log:
+        return "", ["--rounds: no table with Round and Status columns"]
+    problems, streak, changed_in = [], 0, {}
+    for r in log:
+        rnd = r.get("round", "?")
+        status = r.get("status", "").strip().lower()
+        new, changed = _int(r.get("new cases", "")), _int(r.get("expected changed", ""))
+        ids = [] if r.get("changed ids", "").strip() in ("", "—", "-") else _split_reqs(r["changed ids"])
+        if status not in ROUND_STATUSES:
+            problems.append(f"round {rnd}: unknown Status '{r.get('status', '')}' "
+                            f"(use {', '.join(sorted(ROUND_STATUSES))})")
+            continue
+        if new is None or changed is None:
+            problems.append(f"round {rnd}: New cases and Expected changed must be numbers")
+            continue
+        if len(ids) != changed:
+            problems.append(f"round {rnd}: Expected changed is {changed} but Changed IDs lists "
+                            f"{len(ids)} — log the ID of every case whose expected result moved")
+        if status == "converged" and (new or changed):
+            problems.append(f"round {rnd}: logged converged but added {new} and changed {changed} — "
+                            f"a converged round adds no case and changes no expected result")
+        if status in ("escalated", "incomplete"):
+            streak = 0
+        elif streak >= MATERIAL_ROUND_LIMIT:
+            problems.append(f"round {rnd} ran after {MATERIAL_ROUND_LIMIT} rounds that kept finding "
+                            f"gaps — stop, log escalated, group the gaps by requirement and ask the "
+                            f"requirement owner before another round")
+            streak = 0
+        streak = streak + 1 if (new or changed) else 0
+        for tc in ids:
+            changed_in.setdefault(tc, []).append(rnd)
+    last = log[-1].get("status", "").strip().lower()
+    if last not in LOOP_ENDS:
+        problems.append(f"round log ends on '{last}' — run another round, or log escalated "
+                        f"(asking the owner) or incomplete (made to stop)")
+
+    i_id, i_req = col(headers, "id"), col(headers, "req")
+    i_exp, i_auto = col(headers, "expected result"), col(headers, "automatable")
+    by_id = {get(r, i_id).replace(OBSOLETE, "").strip(): r for r in rows}
+    hot = Counter()
+    for tc, rounds in changed_in.items():
+        row = by_id.get(tc)
+        for req in _split_reqs(get(row, i_req)) if row else []:
+            hot[req] += len(rounds)
+        if len(rounds) < 2 or row is None or is_obsolete(headers, row):
+            continue
+        if not (get(row, i_exp).strip().upper().startswith("TBD") and get(row, i_auto).strip() == "N"):
+            problems.append(f"{tc}: expected result changed in rounds {', '.join(rounds)} — the "
+                            f"requirement is ambiguous; set it to TBD with Automatable N and ask "
+                            f"the owner instead of rewriting it again")
+
+    out = ["## Rounds", "", f"rounds: {len(log)}   last: {last or '?'}"]
+    if hot:
+        out.append("most changed: " + ", ".join(f"{k} ({v})" for k, v in hot.most_common(3)))
+    return "\n".join(out), problems
+
+
 def summary(headers, rows):
     i_cat = col(headers, "category")
     i_pri = col(headers, "priority")
@@ -615,6 +706,33 @@ def selfcheck():
     finally:
         os.unlink(bom_req)
 
+    # Round log: how the second-pass loop ended, and which cases oscillated.
+    r_head = ["ID", "Req", "Expected Result", "Automatable"]
+    r_rows = [["TC-R-001", "R1", "saved", "Y"], ["TC-R-002", "R2", "TBD — ask owner", "N"]]
+    log = "| Round | Status | New cases | Expected changed | Changed IDs |\n| - | - | - | - | - |\n"
+    good = log + "| 1 | merged | 3 | 1 | TC-R-001 |\n| 2 | converged | 0 | 0 | — |\n"
+    report, probs = check_rounds(r_head, r_rows, good)
+    assert probs == [] and "R1 (1)" in report, (probs, report)
+    _, probs = check_rounds(r_head, r_rows, log + "| 1 | merged | 2 | 0 | — |\n")
+    assert any("ends on 'merged'" in p for p in probs), probs
+    _, probs = check_rounds(r_head, r_rows, log + "| 1 | converged | 1 | 0 | — |\n")
+    assert any("logged converged but added 1" in p for p in probs), probs
+    _, probs = check_rounds(r_head, r_rows, log + "| 1 | merged | 0 | 2 | TC-R-001 |\n| 2 | converged | 0 | 0 | — |\n")
+    assert any("lists 1" in p for p in probs), probs
+    flip = log + ("| 1 | merged | 0 | 1 | TC-R-001 |\n| 2 | merged | 0 | 1 | TC-R-001 |\n"
+                  "| 3 | converged | 0 | 0 | — |\n")
+    _, probs = check_rounds(r_head, r_rows, flip)
+    assert any(p.startswith("TC-R-001: expected result changed in rounds 1, 2") for p in probs), probs
+    frozen = [["TC-R-001", "R1", "TBD — requirement clarification needed", "N"]]
+    assert check_rounds(r_head, frozen, flip)[1] == [], "a frozen TBD case is the fix"
+    six = log + "".join(f"| {n} | merged | 1 | 0 | — |\n" for n in range(1, 7)) + "| 7 | converged | 0 | 0 | — |\n"
+    _, probs = check_rounds(r_head, r_rows, six)
+    assert any(p.startswith("round 6 ran after 5 rounds") for p in probs), probs
+    paused = log + "".join(f"| {n} | merged | 1 | 0 | — |\n" for n in range(1, 6)) + \
+        "| 6 | escalated | 0 | 0 | — |\n| 7 | merged | 1 | 0 | — |\n| 8 | converged | 0 | 0 | — |\n"
+    assert check_rounds(r_head, r_rows, paused)[1] == [], "escalating resets the streak"
+    assert check_rounds(r_head, r_rows, "no table")[1], "a missing log is a problem"
+
     print("selfcheck ok")
 
 
@@ -627,6 +745,8 @@ def main():
                     help="file of requirement IDs, one per line; reports which have no case")
     ap.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"),
                     help="compare two test case tables by ID and exit")
+    ap.add_argument("--rounds", metavar="PATH",
+                    help="second-pass round log; checks how the review loop ended")
     ap.add_argument("--selfcheck", action="store_true", help="run built-in tests and exit")
     args = ap.parse_args()
 
@@ -671,6 +791,14 @@ def main():
         print()
         print(report)
         problems += req_problems
+
+    if args.rounds:
+        with open(args.rounds, encoding="utf-8-sig") as f:
+            report, round_problems = check_rounds(headers, rows, f.read())
+        if report:
+            print()
+            print(report)
+        problems += round_problems
 
     if notes:
         print("\n## Accepted\n")

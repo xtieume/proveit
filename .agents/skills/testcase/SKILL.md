@@ -146,6 +146,23 @@ Each returns only: (1) dimensions with no case, (2) duplicates, (3) weak cases �
 
 **Repeat until a round converges** — adds no case, changes no expected result. Strip the previous round's notes first; a reviewer that sees them agrees instead of re-deriving. No fixed cap: P0/P1 gaps mean another round, P2 wording tweaks end the loop. Rounds do not stop because a number was reached — if P0/P1 gaps are still appearing at round 4, run round 5, and if you are made to stop while they are, report the loop **unconverged** rather than finished. Stopping early and converging are different outcomes and never share a word.
 
+**Log every round** in `$TESTCASE_DIR/rounds.md` before deciding on the next:
+
+| Round | Status | New cases | Expected changed | Changed IDs |
+| ----- | ------ | --------- | ---------------- | ----------- |
+
+`Status` is `merged` (findings merged, loop goes on), `converged` (added nothing, changed
+nothing), `escalated` (stopped to ask the requirement owner) or `incomplete` (made to stop:
+the unconverged loop above). Copy the table to `$TESTCASE_DIR/round-<n>.md` before merging and
+take `Changed IDs` from `--diff`: every case whose Expected Result moved.
+
+* **A case whose expected result changes in a second round** → the requirement is ambiguous,
+  not the case. Set Expected Result to `TBD — requirement clarification needed`, `Automatable:
+  N`, and put the question in step 8. Never rewrite it a third time.
+* **Five rounds in a row still finding gaps** → stop patching the table. Log `escalated`,
+  group the gaps by requirement (step 6 prints the most-changed), and ask the owner whether the
+  spec or a shared cause is wrong before running another round.
+
 No subagent tool, or a reviewer that died mid-run (rate limit, crash — quote the error in the
 table): do pass 2 inline, one lens at a time, re-deriving the coverage map from the requirement
 before looking at your table. A killed reviewer is not an empty round.
@@ -170,6 +187,7 @@ python3 scripts/summarize.py "$TESTCASES"                                      #
 python3 scripts/summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt"   # missing cases
 python3 scripts/summarize.py "$TESTCASES" --csv "$TESTCASE_DIR/out.csv"        # export
 python3 scripts/summarize.py --diff "$TESTCASE_DIR/previous.md" "$TESTCASES"
+python3 scripts/summarize.py "$TESTCASES" --rounds "$TESTCASE_DIR/rounds.md"  # how pass 2 ended
 ```
 
 Fix every reported problem, re-run until clean.
