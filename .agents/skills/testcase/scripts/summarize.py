@@ -62,9 +62,10 @@ NON_MATERIAL = {"test case", "automatable"}
 COLUMN_ALIASES = {"expected": "expected result", "requirement": "req"}
 # An expected result kept after it changed twice, bound to its value, with the reason:
 #   <!-- settled: TC-CART-005 = `discount 101000` — R3 says "round half up" -->
+# A value that itself holds backticks is wrapped in double backticks: ``HTTP `409` ``.
 SETTLED_RE = re.compile(r"<!--\s*settled:(?P<body>.*?)-->", re.DOTALL)
-SETTLED_BODY = re.compile(r"^(?P<key>[^=]+?)\s*=\s*`(?P<value>.+)`\s+(?:—|–|-{1,2})\s+(?P<reason>.+)$",
-                          re.DOTALL)
+SETTLED_BODY = re.compile(r"^(?P<key>[^=]+?)\s*=\s*(?:``\s?(?P<wide>.+?)\s?``|`(?P<value>[^`]+)`)"
+                          r"\s+(?:—|–|-{1,2})\s+(?P<reason>.+)$", re.DOTALL)
 
 
 def _cells(line):
@@ -413,7 +414,7 @@ def settled_cases(text):
             problems.append(f"settled: {key} — write it as settled: <ID> = `<expected result>` — "
                             f"<the requirement text that decides it>")
         else:
-            found[body.group("key").strip()] = body.group("value")
+            found[body.group("key").strip()] = body.group("value") or body.group("wide")
     return found, problems
 
 
@@ -448,20 +449,25 @@ def _snapshot(text, where):
     Each section keeps its own columns, so a field only a later section carries is still
     compared, and a section that names one column twice is reported rather than merged.
     """
-    out, problems, found = {}, [], False
+    tables = []
     for block in _blocks(text):
         if len(block) < 3 or not _is_separator(block[1]):
             continue
         headers = _cells(block[0])
         canon = [_canon(h) for h in headers]
-        if "id" not in canon or ("round" in canon and "status" in canon):
-            continue
-        found = True
+        if "id" in canon and not ("round" in canon and "status" in canon):
+            tables.append((headers, canon, block[2:]))
+    # the tables parse_table reads: every one with a Priority column, else the biggest
+    chosen = [t for t in tables if "priority" in t[1]]
+    if not chosen and tables:
+        chosen = [max(tables, key=lambda t: len(t[2]))]
+    out, problems, found = {}, [], bool(chosen)
+    for headers, canon, lines in chosen:
         if "expected result" not in canon:
             problems.append(f"{where}: a table has no Expected Result column")
         problems += [f"{where}: column {c} appears twice in one table"
                      for c, k in Counter(canon).items() if k > 1]
-        for line in block[2:]:
+        for line in lines:
             r = _cells(line)
             cells = {c: get(r, i) for i, c in enumerate(canon)}
             key = cells.get("id", "").replace(OBSOLETE, "").strip()
@@ -588,7 +594,7 @@ def check_rounds(headers, rows, text, log_path):
         if status == "converged" and material:
             problems.append(f"round {n}: logged converged but added {len(added)} and changed "
                             f"{len(changed)} cases — a converged round adds and changes nothing")
-        if status == "merged" and not material:
+        if status == "merged" and not (material or minor):
             problems.append(f"round {n}: logged merged but changed no case — log it converged")
         if status in STOPS:
             if material or minor:
@@ -1008,7 +1014,7 @@ def selfcheck():
             "| 4 | converged | reopened: R1 updated to saved twice |\n")
     assert rounds(table(a3), old_spec, rlog)[1] == [], "a reopened requirement resets history"
     ticks = ("TC-R-001", "R1", "HTTP `409` with code `EXPIRED`", "Y")
-    cite = "\n<!-- settled: TC-R-001 = `HTTP `409` with code `EXPIRED`` — R1 gives this response -->\n"
+    cite = "\n<!-- settled: TC-R-001 = `` HTTP `409` with code `EXPIRED` `` — R1 gives this response -->\n"
     assert rounds(table(ticks), [table(a1), table(a2), table(ticks)],
                   "| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n", cite)[1] == [], \
         "a settled value may contain backticks"
@@ -1025,6 +1031,22 @@ def selfcheck():
     gone = "| 1 | converged | |\n| 2 | converged | reopened: R2 dropped |\n"
     _, probs = rounds(t1, [t2, t1], gone)
     assert any("TC-R-002 was deleted" in p for p in probs), "IDs stay permanent across a reopen"
+    md = ("TC-R-001", "R1", "pending", "Y")
+    mdcite = "\n<!-- settled: TC-R-001 = `pending` — R1 lists `pending` — wait for a retry -->\n"
+    assert rounds(table(md), [table(a1), table(a2), table(md)],
+                  "| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n", mdcite)[1] == [], \
+        "a citation may hold inline code and a dash"
+    wide = "\n<!-- settled: TC-R-001 = ``HTTP `409` with code `EXPIRED` `` — R1 gives this response -->\n"
+    assert rounds(table(ticks), [table(a1), table(a2), table(ticks)],
+                  "| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n", wide)[1] == [], \
+        "double backticks wrap a value that holds backticks"
+    side = ("\n| ID | Source |\n| - | - |\n| TC-R-001 | spec §2 |\n"
+            "\n| ID | Verdict | Problem | Suggested fix |\n| - | - | - | - |\n| TC-R-001 | weak | x | y |\n")
+    cases = "| ID | Expected Result | Priority |\n| - | - | - |\n| TC-R-001 | saved | P1 |\n"
+    assert rounds(cases + side, [cases + side], "| 1 | converged | |\n")[1] == [], \
+        "ancillary tables with an ID column are not case tables"
+    flip_log = "| 1 | merged | |\n| 2 | converged | |\n"
+    assert rounds(table(flip_auto), [t1, table(flip_auto)], flip_log)[1] == [], "a Y→N round may be merged"
     assert "cannot read" in check_rounds(*parse_table(t1), t1, "/nonexistent/rounds.md")[1][0]
 
     print("selfcheck ok")

@@ -154,7 +154,7 @@ those snapshots, so the log records only the decision:
 | ----- | ------ | ---- |
 
 `Status` is `merged` (findings merged, loop goes on), `converged` (no case added or changed
-beyond its title or a step-7 `Automatable` flip from `Y` to `N`), `escalated` (stopped to ask the requirement
+beyond its title or an `Automatable` flip from `Y` to `N`, which never needs another round), `escalated` (stopped to ask the requirement
 owner: Note holds the question) or `incomplete` (made to stop, the unconverged loop above: Note
 holds what was left unmerged). A stopped round changes nothing in the table. The round after
 `escalated` starts its Note `owner:` with the answer, and may set any case that answer decides.
@@ -165,7 +165,8 @@ Columns stay fixed and IDs are never deleted, across a reopen too.
 
 * **A case whose expected result changes in a second round** → re-derive it from the
   requirement text before touching it again (rule 5). The text settles it → keep that value and
-  record ``<!-- settled: TC-XXX-0NN = `<expected result>` — <the text that decides it> -->``.
+  record ``<!-- settled: TC-XXX-0NN = `<expected result>` — <the text that decides it> -->``
+  (a value that itself holds backticks goes in double backticks, as in Markdown).
   Two readings genuinely have text behind them → `TBD — requirement clarification needed`
   (the question may follow after a space), `Automatable: N`, the question in step 8. Short of
   the owner's answer, the freeze is the only third change allowed.
