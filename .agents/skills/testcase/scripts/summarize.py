@@ -57,13 +57,13 @@ LOOP_ENDS = {"converged", "escalated", "incomplete"}
 STOPS = {"escalated", "incomplete"}
 ROUND_LOG_COLUMNS = ["round", "status", "note"]
 TBD_MARK = "TBD — requirement clarification needed"
-# Changes that do not reopen review: a reworded title, and step 7 flipping Automatable.
+# Changes that do not reopen review: a reworded title, and step 7 flipping Automatable Y to N.
 NON_MATERIAL = {"test case", "automatable"}
 COLUMN_ALIASES = {"expected": "expected result", "requirement": "req"}
 # An expected result kept after it changed twice, bound to its value, with the reason:
 #   <!-- settled: TC-CART-005 = `discount 101000` — R3 says "round half up" -->
 SETTLED_RE = re.compile(r"<!--\s*settled:(?P<body>.*?)-->", re.DOTALL)
-SETTLED_BODY = re.compile(r"^(?P<key>[^=]+?)\s*=\s*`(?P<value>[^`]+)`\s+(?:—|–|-{1,2})\s+(?P<reason>.+)$",
+SETTLED_BODY = re.compile(r"^(?P<key>[^=]+?)\s*=\s*`(?P<value>.+)`\s+(?:—|–|-{1,2})\s+(?P<reason>.+)$",
                           re.DOTALL)
 
 
@@ -442,23 +442,38 @@ def _read(path):
         return None, f"cannot read {path}: not UTF-8 text"
 
 
-def _snapshot(headers, rows, where):
-    """Return ({id: {canonical column: cell}}, problems) for one table of the chain."""
-    if not headers:
-        return {}, [f"{where}: no test case table (a header row, a divider and at least one case)"]
-    canon = [_canon(h) for h in headers]
-    problems = [f"{where}: no {c} column" for c in ("id", "expected result") if c not in canon]
-    problems += [f"{where}: column {c} appears twice" for c, k in Counter(canon).items() if k > 1]
-    out = {}
-    for r in rows:
-        cells = {c: get(r, i) for i, c in enumerate(canon)}
-        key = cells.get("id", "").replace(OBSOLETE, "").strip()
-        if not key:
+def _snapshot(text, where):
+    """Return ({id: {canonical column: cell}}, problems) for every case table in the text.
+
+    Each section keeps its own columns, so a field only a later section carries is still
+    compared, and a section that names one column twice is reported rather than merged.
+    """
+    out, problems, found = {}, [], False
+    for block in _blocks(text):
+        if len(block) < 3 or not _is_separator(block[1]):
             continue
-        if key in out:
-            problems.append(f"{where}: duplicate ID {key}")
-        cells["obsolete"] = "y" if is_obsolete(headers, r) else ""
-        out[key] = cells
+        headers = _cells(block[0])
+        canon = [_canon(h) for h in headers]
+        if "id" not in canon or ("round" in canon and "status" in canon):
+            continue
+        found = True
+        if "expected result" not in canon:
+            problems.append(f"{where}: a table has no Expected Result column")
+        problems += [f"{where}: column {c} appears twice in one table"
+                     for c, k in Counter(canon).items() if k > 1]
+        for line in block[2:]:
+            r = _cells(line)
+            cells = {c: get(r, i) for i, c in enumerate(canon)}
+            key = cells.get("id", "").replace(OBSOLETE, "").strip()
+            if not key:
+                continue
+            if key in out:
+                problems.append(f"{where}: duplicate ID {key}")
+            cells["obsolete"] = "y" if is_obsolete(headers, r) else ""
+            out[key] = cells
+    if not found:
+        problems.append(f"{where}: no test case table (a header row with ID, a divider and at "
+                        f"least one case)")
     return out, problems
 
 
@@ -473,6 +488,9 @@ def round_delta(old, new):
     changed, minor, expected = [], [], {}
     for k in (k for k in n if k in o):
         moved = {c for c in o_cols | n_cols if o[k].get(c, "") != n[k].get(c, "")}
+        flip = (o[k].get("automatable", "").strip(), n[k].get("automatable", "").strip())
+        if "automatable" in moved and flip != ("Y", "N"):
+            moved.add("automatable only Y to N is exempt")
         if moved - NON_MATERIAL:
             changed.append(k)
         elif moved:
@@ -533,10 +551,10 @@ def check_rounds(headers, rows, text, log_path):
             problems.append(f"round {n}: {err} — copy the table to {snap} before merging the "
                             f"round's findings")
             continue
-        table, snap_problems = _snapshot(*parse_table(snap_text), snap)
+        table, snap_problems = _snapshot(snap_text, snap)
         problems += snap_problems
         rounds.append((n, status, r.get("note", "").strip(), table))
-    final, final_problems = _snapshot(headers, rows, "the table")
+    final, final_problems = _snapshot(text, "the table")
     problems += final_problems
     if problems:
         return "", problems
@@ -545,12 +563,15 @@ def check_rounds(headers, rows, text, log_path):
     streak, history, hot, prev = 0, {}, Counter(), ""
     for k, (n, status, note, table) in enumerate(rounds):
         after = rounds[k + 1][3] if k + 1 < len(rounds) else final
-        nxt = rounds[k + 1][2].lower() if k + 1 < len(rounds) else ""
-        if status == "converged" and nxt.startswith("reopened:"):
+        nxt = rounds[k + 1][2] if k + 1 < len(rounds) else ""
+        deleted = round_delta(table, after)[2]
+        if status == "converged" and _prefixed(nxt, "reopened:"):
             # the table at convergence was not snapshotted; what changed before the
             # reopened round is that round's stated reason, not this round's merge
             after = table
-        added, changed, deleted, minor, expected, columns = round_delta(table, after)
+        if _prefixed(note, "reopened:"):
+            history.clear()  # an updated requirement starts every case's history afresh
+        added, changed, _, minor, expected, columns = round_delta(table, after)
         material = bool(added or changed or deleted or columns)
         if prev == "converged" and not _prefixed(note, "reopened:"):
             problems.append(f"round {n} follows a converged round — its Note must start "
@@ -619,7 +640,7 @@ def check_rounds(headers, rows, text, log_path):
         if not (_frozen(row.get("expected result", ""))
                 and row.get("automatable", "").strip() == "N"):
             problems.append(f"{tc}: expected result changed in rounds {where} — re-derive it from "
-                            f"the requirement text and record `settled: {tc} = <value> — <text>`, "
+                            f"the requirement text and record settled: {tc} = `<value>` — <text>, "
                             f"or set it to `{TBD_MARK}` with Automatable N and ask the owner")
 
     out = ["## Rounds", "", f"rounds: {len(rounds)}   last: {prev}"]
@@ -980,6 +1001,30 @@ def selfcheck():
     needless = ("TC-R-001", "R1", "TBD — requirement clarification neededness", "N")
     _, probs = rounds(table(needless), flip + [table(needless)], log4)
     assert any("changed in rounds" in p for p in probs), "the marker is matched literally"
+    # an updated requirement reopens review and starts each case's history afresh
+    pend = ("TC-R-001", "R1", "pending", "Y")
+    old_spec = [table(a1), table(a2), table(pend), table(a3)]
+    rlog = ("| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n"
+            "| 4 | converged | reopened: R1 updated to saved twice |\n")
+    assert rounds(table(a3), old_spec, rlog)[1] == [], "a reopened requirement resets history"
+    ticks = ("TC-R-001", "R1", "HTTP `409` with code `EXPIRED`", "Y")
+    cite = "\n<!-- settled: TC-R-001 = `HTTP `409` with code `EXPIRED`` — R1 gives this response -->\n"
+    assert rounds(table(ticks), [table(a1), table(a2), table(ticks)],
+                  "| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n", cite)[1] == [], \
+        "a settled value may contain backticks"
+    sect = ("| ID | Expected Result | Priority |\n| - | - | - |\n| TC-R-001 | saved | P1 |\n\n"
+            "| ID | Expected Result | Channel | Priority |\n| - | - | - | - |\n"
+            "| TC-R-002 | saved | {} | P1 |\n")
+    _, probs = rounds(sect.format("web"), [sect.format("app")], "| 1 | converged | |\n")
+    assert any("logged converged" in p for p in probs), "a field only a later section has counts"
+    dup = sect.replace("| ID | Expected Result | Channel |", "| ID | Expected Result | Expected |")
+    _, probs = rounds(dup.format("x"), [dup.format("x")], "| 1 | converged | |\n")
+    assert any("appears twice in one table" in p for p in probs), probs
+    n_to_y = [table(("TC-R-001", "R1", "saved", "N")), t1]
+    assert rounds(t1, n_to_y, "| 1 | merged | |\n| 2 | converged | |\n")[1] == [], "N to Y is a merge"
+    gone = "| 1 | converged | |\n| 2 | converged | reopened: R2 dropped |\n"
+    _, probs = rounds(t1, [t2, t1], gone)
+    assert any("TC-R-002 was deleted" in p for p in probs), "IDs stay permanent across a reopen"
     assert "cannot read" in check_rounds(*parse_table(t1), t1, "/nonexistent/rounds.md")[1][0]
 
     print("selfcheck ok")

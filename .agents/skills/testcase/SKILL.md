@@ -154,13 +154,14 @@ those snapshots, so the log records only the decision:
 | ----- | ------ | ---- |
 
 `Status` is `merged` (findings merged, loop goes on), `converged` (no case added or changed
-beyond its title or a step-7 `Automatable` flip), `escalated` (stopped to ask the requirement
+beyond its title or a step-7 `Automatable` flip from `Y` to `N`), `escalated` (stopped to ask the requirement
 owner: Note holds the question) or `incomplete` (made to stop, the unconverged loop above: Note
 holds what was left unmerged). A stopped round changes nothing in the table. The round after
 `escalated` starts its Note `owner:` with the answer, and may set any case that answer decides.
 Changing the table after `converged` (step 3 re-run, a new requirement) reopens review: snapshot
-it as the next round and start its Note `reopened:` with why. Columns stay fixed and IDs are
-never deleted during review.
+it as the next round and start its Note `reopened:` with why; every case's change history
+starts afresh there, so update or drop a `settled` comment the new requirement overrides.
+Columns stay fixed and IDs are never deleted, across a reopen too.
 
 * **A case whose expected result changes in a second round** → re-derive it from the
   requirement text before touching it again (rule 5). The text settles it → keep that value and
@@ -172,6 +173,11 @@ never deleted during review.
   by requirement (step 6 prints the most-changed) and ask the owner whether the spec or a
   shared cause is wrong before another round. Being made to stop (`incomplete`) does not reset
   the count; only the owner's answer does.
+
+The log is checked against the snapshots, not against the truth: whether a citation or an
+owner's answer is real, when a snapshot was taken, and whether the reviewers ran independently
+stay your responsibility. An `owner:` round and a `settled` comment exempt the whole case they
+name, so name only cases the answer or the text actually decides.
 
 No subagent tool, or a reviewer that died mid-run (rate limit, crash — quote the error in the
 table): do pass 2 inline, one lens at a time, re-deriving the coverage map from the requirement
