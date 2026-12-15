@@ -151,8 +151,9 @@ Each returns only: (1) dimensions with no case, (2) duplicates, (3) weak cases �
 | Round | Status | Affected | Decision |
 | ----- | ------ | -------- | -------- |
 
-`Affected` names the requirement IDs whose P0/P1 findings the round merged (`—` for none); a
-literal pipe in any cell is written `&#124;`. `Status` is one of:
+`Affected` names the requirement IDs whose P0/P1 findings the round merged (`—` for none;
+`REG` for regression findings with no requirement — they count toward the five-round limit
+below, never as one requirement recurring); a literal pipe in any cell is written `&#124;`. `Status` is one of:
 
 * `merged` — findings merged, another round follows.
 * `converged` — no P0/P1 finding (P2 wording tweaks may still be applied). Copy the table to
@@ -173,7 +174,8 @@ Never invent an expected result to end the loop (rule 5). Where one reading foll
 rules the text states, write it and name the assumption in the cell. Where two readings
 genuinely have text behind them, freeze the case as `TBD — requirement clarification needed`,
 `Automatable: N`, and end the loop `escalated` with a `Decision` naming the case ID and the
-question: the run stays paused until the owner answers.
+question: the run stays paused until the owner answers. Made to stop before the question went
+out → `incomplete`, its `Decision` naming the case and the unsent question.
 
 No subagent tool, or a reviewer that died mid-run (rate limit, crash — quote the error in the
 table): do pass 2 inline, one lens at a time, re-deriving the coverage map from the requirement
@@ -232,7 +234,7 @@ No reason = lint error. Stale (requirement gained risk cases, or has no live cas
 
 ### 7. Implement the automatable cases
 
-The table is the spec; the runnable tests are the other half of the deliverable. Implement every `Automatable: Y` case, unless the user asked for the table only. Start only once step 6's completion check exits 0; for an existing table with no converged round log, run steps 4–6 on it first. When implementation is done, run the completion check again before step 8.
+The table is the spec; the runnable tests are the other half of the deliverable. Implement every `Automatable: Y` case, unless the user asked for the table only. Start only once step 6's completion check exits 0; for an existing table with no converged round log, write its requirement IDs to `$GOAL_DIR/reqs.txt` (step 1; no requirement → ask for it) and run steps 4–6 on it first. When implementation is done, run the completion check again before step 8.
 
 Use the test framework already in the repo — its runner, its helpers, its fixtures — and put the files where that repo already puts tests. No new dependency, no second harness alongside the existing one. No framework at all: say so and stop here rather than picking one unasked.
 

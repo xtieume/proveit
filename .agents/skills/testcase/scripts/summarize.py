@@ -502,7 +502,8 @@ def check_rounds(text, log_path):
         if status in ("rebuilt", "escalated"):
             owed, streak, last_merged = "", 0, None
         elif status == "merged":
-            again = sorted(affected & last_merged) if last_merged is not None else []
+            # REG findings have no requirement to go back to; they count only toward the streak
+            again = sorted((affected & last_merged) - {"REG"}) if last_merged is not None else []
             streak += 1
             last_merged = affected
             if again and not owed:
@@ -512,7 +513,7 @@ def check_rounds(text, log_path):
         # incomplete keeps what is owed: being made to stop resolves nothing
 
     live = _case_rows(text)
-    asked = " ".join(d for _, s_, _, d in log if s_ == "escalated")
+    asked = " ".join(d for _, s_, _, d in log if s_ in PAUSES)
     open_tbd = []
     for tc, row in live.items():
         if row["obsolete"] or not row.get("expected result", "").startswith(TBD_MARK):
@@ -521,8 +522,8 @@ def check_rounds(text, log_path):
         if row.get("automatable", "").strip() != "N":
             problems.append(f"{tc}: frozen as TBD must be Automatable N")
         if not re.search(rf"(?<![\w-]){re.escape(tc)}(?![\w-])", asked):
-            problems.append(f"{tc}: frozen as TBD but no escalated round names it — escalate "
-                            f"with the question for the owner")
+            problems.append(f"{tc}: frozen as TBD but no escalated or incomplete round names it "
+                            f"— record the question for the owner")
 
     n, last, _, decision = log[-1]
     paused = last in PAUSES
@@ -831,10 +832,18 @@ def selfcheck():
     ask = "| 1 | merged | R2 | |\n| 2 | escalated | — | TC-L-002: reject or warn? |\n"
     report, probs, paused = loop(tbd, ask)
     assert probs == [] and paused, probs
-    assert flagged("no escalated round names it", tbd, "| 1 | merged | R2 | |\n| 2 | incomplete | — | TC-L-002 open |\n")
+    assert flagged("no escalated or incomplete round names it", tbd, "| 1 | merged | R2 | |\n| 2 | incomplete | — | R2 left |\n")
     assert flagged("converged with open questions (TC-L-002)", tbd, ask + "| 3 | converged | — | owner: later |\n", tbd)
     tbd_y = tbd.replace("needed | N |", "needed | Y |")
     assert flagged("TC-L-002: frozen as TBD must be Automatable N", tbd_y, ask)
+    stopped_tbd = "| 1 | merged | R2 | |\n| 2 | incomplete | — | TC-L-002: question unsent, reject or warn? |\n"
+    report, probs, paused = loop(tbd, stopped_tbd)
+    assert probs == [] and paused, "an interrupted freeze may carry the unsent question"
+    assert flagged("converged with open questions", tbd, stopped_tbd + "| 3 | converged | — | |\n", tbd)
+    reg = "| 1 | merged | REG | |\n| 2 | merged | REG | |\n| 3 | converged | — | |\n"
+    assert loop(live, reg, live)[1] == [], "REG findings are not one requirement"
+    reg6 = "".join(f"| {n} | merged | REG | |\n" for n in range(1, 7)) + "| 7 | converged | — | |\n"
+    assert flagged("round 6: 5 merged rounds in a row", live, reg6, live), "REG still counts toward five"
     assert flagged("converged but lists affected", live, "| 1 | converged | R1 | |\n", live)
     assert flagged("merged but lists nothing", live, "| 1 | merged | — | |\n| 2 | converged | — | |\n", live)
     assert flagged("follows a converged round", live, done + "| 3 | merged | R1 | |\n", live)
@@ -859,6 +868,10 @@ def selfcheck():
             run = subprocess.run([sys.executable, os.path.abspath(__file__), os.path.join(d, "t.md"),
                                   "--rounds", os.path.join(d, "rounds.md")], capture_output=True, text=True)
             assert run.returncode == code and run.stdout.startswith("## Review loop"), run
+            missing = subprocess.run([sys.executable, os.path.abspath(__file__), os.path.join(d, "t.md"),
+                                      "--requirements", os.path.join(d, "none.txt")],
+                                     capture_output=True, text=True)
+            assert missing.returncode == 1 and "cannot read" in missing.stdout and not missing.stderr, missing
             if table is gap:
                 assert "Lint (pending: the review loop is paused)" in run.stdout and "R2" in run.stdout
 
@@ -928,10 +941,17 @@ def main():
     problems += lint(headers, rows) + cov_problems + round_problems
 
     if args.requirements:
-        req_problems, report = requirement_coverage(headers, rows, read_requirements(args.requirements))
-        print()
-        print(report)
-        problems += req_problems
+        try:
+            req_ids = read_requirements(args.requirements)
+        except (OSError, UnicodeDecodeError) as e:
+            problems.append(f"--requirements: cannot read {args.requirements}: "
+                            f"{getattr(e, 'strerror', None) or e} — write the step-1 requirement "
+                            f"IDs there first")
+        else:
+            req_problems, report = requirement_coverage(headers, rows, req_ids)
+            print()
+            print(report)
+            problems += req_problems
 
     if notes:
         print("\n## Accepted\n")

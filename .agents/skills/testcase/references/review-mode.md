@@ -11,7 +11,7 @@ Reading the test cases finds formatting problems; it cannot find what is missing
 
 **1. Get the requirement.**
 
-Not provided → ask, saying why: without it you can only check wording, not coverage. Never assume the existing cases describe the requirement — that assumption is what lets a missing dimension survive review.
+Not provided → ask, saying why: without it you can only check wording, not coverage. Give each requirement statement an ID and write them to `$GOAL_DIR/reqs.txt`, as SKILL.md step 1 and step 3 do; the completion check reads it. Never assume the existing cases describe the requirement — that assumption is what lets a missing dimension survive review.
 
 **2. Build the coverage map from the requirement.**
 
