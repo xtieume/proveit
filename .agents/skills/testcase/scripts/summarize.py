@@ -64,8 +64,25 @@ COLUMN_ALIASES = {"expected": "expected result", "requirement": "req"}
 #   <!-- settled: TC-CART-005 = `discount 101000` — R3 says "round half up" -->
 # A value that itself holds backticks is wrapped in double backticks: ``HTTP `409` ``.
 SETTLED_RE = re.compile(r"<!--\s*settled:(?P<body>.*?)-->", re.DOTALL)
-SETTLED_BODY = re.compile(r"^(?P<key>[^=]+?)\s*=\s*(?:``\s?(?P<wide>.+?)\s?``|`(?P<value>[^`]+)`)"
-                          r"\s+(?:—|–|-{1,2})\s+(?P<reason>.+)$", re.DOTALL)
+SETTLED_REASON = re.compile(r"^\s+(?:—|–|-{1,2})\s+(?P<reason>\S.*)$", re.DOTALL)
+
+
+def _code_span(text):
+    """Return (content, rest) for a Markdown code span opening `text`, else None.
+
+    The closing run has exactly as many backticks as the opening one, so a value may
+    hold any shorter or longer run; one space padding both ends is stripped.
+    """
+    n = len(text) - len(text.lstrip("`"))
+    if not n:
+        return None
+    close = re.compile(r"(?<!`)`{%d}(?!`)" % n).search(text, n)
+    if not close:
+        return None
+    content = text[n:close.start()]
+    if len(content) > 2 and content[0] == content[-1] == " " and content.strip():
+        content = content[1:-1]
+    return content, text[close.end():]
 
 
 def _cells(line):
@@ -408,13 +425,14 @@ def settled_cases(text):
     """Return ({case ID: settled expected result}, problems) for the settled comments."""
     found, problems = {}, []
     for m in SETTLED_RE.finditer(text):
-        body = SETTLED_BODY.match(m.group("body").strip())
-        if not body or not body.group("reason").strip():
-            key = m.group("body").split("=")[0].strip() or "?"
-            problems.append(f"settled: {key} — write it as settled: <ID> = `<expected result>` — "
-                            f"<the requirement text that decides it>")
+        key, _, rest = m.group("body").strip().partition("=")
+        span = _code_span(rest.strip())
+        reason = SETTLED_REASON.match(span[1]) if span else None
+        if not key.strip() or not span or not span[0] or not reason:
+            problems.append(f"settled: {key.strip() or '?'} — write it as settled: <ID> = "
+                            f"`<expected result>` — <the requirement text that decides it>")
         else:
-            found[body.group("key").strip()] = body.group("value") or body.group("wide")
+            found[key.strip()] = span[0]
     return found, problems
 
 
@@ -1036,7 +1054,7 @@ def selfcheck():
     assert rounds(table(md), [table(a1), table(a2), table(md)],
                   "| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n", mdcite)[1] == [], \
         "a citation may hold inline code and a dash"
-    wide = "\n<!-- settled: TC-R-001 = ``HTTP `409` with code `EXPIRED` `` — R1 gives this response -->\n"
+    wide = "\n<!-- settled: TC-R-001 = `` HTTP `409` with code `EXPIRED` `` — R1 gives this response -->\n"
     assert rounds(table(ticks), [table(a1), table(a2), table(ticks)],
                   "| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n", wide)[1] == [], \
         "double backticks wrap a value that holds backticks"
@@ -1047,6 +1065,13 @@ def selfcheck():
         "ancillary tables with an ID column are not case tables"
     flip_log = "| 1 | merged | |\n| 2 | converged | |\n"
     assert rounds(table(flip_auto), [t1, table(flip_auto)], flip_log)[1] == [], "a Y→N round may be merged"
+    lit = ("TC-R-001", "R1", "Show literal ``` — then retry", "Y")
+    litcite = "\n<!-- settled: TC-R-001 = `` Show literal ``` — then retry `` — R1 gives the exact message -->\n"
+    assert rounds(table(lit), [table(a1), table(a2), table(lit)],
+                  "| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n", litcite)[1] == [], \
+        "a longer backtick run inside the span does not close it"
+    assert _code_span("`a` — x") == ("a", " — x") and _code_span("`` `b` `` — x") == ("`b`", " — x")
+    assert _code_span("`open") is None and _code_span("plain") is None
     assert "cannot read" in check_rounds(*parse_table(t1), t1, "/nonexistent/rounds.md")[1][0]
 
     print("selfcheck ok")

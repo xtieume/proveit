@@ -144,7 +144,7 @@ Run **two reviewers per round, in parallel**, each carrying the Arithmetic lens 
 
 Each returns only: (1) dimensions with no case, (2) duplicates, (3) weak cases — vague steps, missing/untestable expected result, no traceability, (4) expected results contradicting the requirement. Merge the two, drop overlap.
 
-**Repeat until a round converges** — adds no case and changes nothing but a case's `Test Case` title. Strip the previous round's notes first; a reviewer that sees them agrees instead of re-deriving. No fixed cap: any other change means another round; rewording titles alone ends the loop. Rounds do not stop because a number was reached — if P0/P1 gaps are still appearing at round 4, run round 5, and if you are made to stop while they are, report the loop **unconverged** rather than finished. Stopping early and converging are different outcomes and never share a word.
+**Repeat until a round converges** — adds no case and changes nothing but a case's `Test Case` title or a `Y` → `N` `Automatable` flip. Strip the previous round's notes first; a reviewer that sees them agrees instead of re-deriving. No fixed cap: any other change means another round. Rounds do not stop because a number was reached — if P0/P1 gaps are still appearing at round 4, run round 5, and if you are made to stop while they are, report the loop **unconverged** rather than finished. Stopping early and converging are different outcomes and never share a word.
 
 **Log every round** in `$TESTCASE_DIR/rounds.md`, and before merging round `n`'s findings
 copy the table to `$TESTCASE_DIR/round-<n>.md`. Step 6 measures what each round changed from
@@ -166,7 +166,7 @@ Columns stay fixed and IDs are never deleted, across a reopen too.
 * **A case whose expected result changes in a second round** → re-derive it from the
   requirement text before touching it again (rule 5). The text settles it → keep that value and
   record ``<!-- settled: TC-XXX-0NN = `<expected result>` — <the text that decides it> -->``
-  (a value that itself holds backticks goes in double backticks, as in Markdown).
+  (a value holding backticks uses a longer backtick run with a space inside each end, as in Markdown: ``` `` HTTP `409` `` ```).
   Two readings genuinely have text behind them → `TBD — requirement clarification needed`
   (the question may follow after a space), `Automatable: N`, the question in step 8. Short of
   the owner's answer, the freeze is the only third change allowed.
