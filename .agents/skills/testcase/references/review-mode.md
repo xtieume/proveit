@@ -50,6 +50,10 @@ the step-2 IDs — the highest-value check in review mode: a list someone else w
 
 ## Reporting
 
+Lead with how the review loop ended, as the completion check printed it. When it is
+paused, say so first, give the owner's question or the findings left, and mark the dimensions
+that depend on them as partial.
+
 Verdict per dimension, not just per case:
 
 ```text
