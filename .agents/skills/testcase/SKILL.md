@@ -153,19 +153,22 @@ those snapshots, so the log records only the decision:
 | Round | Status | Note |
 | ----- | ------ | ---- |
 
-`Status` is `merged` (findings merged, loop goes on), `converged` (the round changed no case beyond rewording titles),
-`escalated` (stopped to ask the requirement owner: Note holds the question) or `incomplete`
-(made to stop, the unconverged loop above: Note holds what was left unmerged). A stopped round
-merges nothing. The round after `escalated` records the owner's answer in its Note.
+`Status` is `merged` (findings merged, loop goes on), `converged` (no case added or changed
+beyond its title or a step-7 `Automatable` flip), `escalated` (stopped to ask the requirement
+owner: Note holds the question) or `incomplete` (made to stop, the unconverged loop above: Note
+holds what was left unmerged). A stopped round changes nothing in the table. The round after
+`escalated` starts its Note `owner:` with the answer; a round after `converged` starts it
+`reopened:` with why. Columns stay fixed and IDs are never deleted during review.
 
 * **A case whose expected result changes in a second round** → re-derive it from the
   requirement text before touching it again (rule 5). The text settles it → keep that value and
-  record `<!-- settled: TC-XXX-0NN — <the text that decides it> -->`. Two readings genuinely
-  have text behind them → `TBD — requirement clarification needed`, `Automatable: N`, the
-  question in step 8. Never rewrite it a third time.
+  record `<!-- settled: TC-XXX-0NN = <expected result> — <the text that decides it> -->`. Two
+  readings genuinely have text behind them → `TBD — requirement clarification needed`,
+  `Automatable: N`, the question in step 8. The freeze is the only third change allowed.
 * **Five rounds in a row that changed cases** → log the next round `escalated`: group the gaps
   by requirement (step 6 prints the most-changed) and ask the owner whether the spec or a
-  shared cause is wrong before another round.
+  shared cause is wrong before another round. Being made to stop (`incomplete`) does not reset
+  the count; only the owner's answer does.
 
 No subagent tool, or a reviewer that died mid-run (rate limit, crash — quote the error in the
 table): do pass 2 inline, one lens at a time, re-deriving the coverage map from the requirement

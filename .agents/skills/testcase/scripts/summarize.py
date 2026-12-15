@@ -55,8 +55,13 @@ MATERIAL_ROUND_LIMIT = 5
 ROUND_STATUSES = {"merged", "converged", "escalated", "incomplete"}
 LOOP_ENDS = {"converged", "escalated", "incomplete"}
 STOPS = {"escalated", "incomplete"}
-# An expected result kept after it changed twice, with the reason on the record:
-#   <!-- settled: TC-CART-005 — R3 says "round half up", re-derived from the text -->
+ROUND_LOG_COLUMNS = ["round", "status", "note"]
+TBD_MARK = "TBD — requirement clarification needed"
+# Changes that do not reopen review: a reworded title, and step 7 flipping Automatable.
+NON_MATERIAL = {"test case", "automatable"}
+COLUMN_ALIASES = {"expected": "expected result", "requirement": "req"}
+# An expected result kept after it changed twice, bound to its value, with the reason:
+#   <!-- settled: TC-CART-005 = discount `101000` — R3 says "round half up" -->
 SETTLED_RE = re.compile(r"<!--\s*settled:(?P<body>.*?)-->", re.DOTALL)
 
 
@@ -397,17 +402,18 @@ def diff_tables(old_text, new_text):
 
 
 def settled_cases(text):
-    """Return ({case ID: reason}, problems) for the settled comments in the file."""
+    """Return ({case ID: settled expected result}, problems) for the settled comments."""
     found, problems = {}, []
     for m in SETTLED_RE.finditer(text):
         parts = SUPPRESS_SPLIT.split(m.group("body").strip(), maxsplit=1)
-        key = parts[0].strip()
+        key, _, value = parts[0].partition("=")
+        key, value = key.strip(), value.strip()
         reason = parts[1].strip() if len(parts) > 1 else ""
-        if not key or not reason:
-            problems.append(f"settled: {key or '?'} — no reason given, cite the requirement text "
-                            f"or the owner's answer")
+        if not key or not value or not reason:
+            problems.append(f"settled: {key or '?'} — write it as `settled: <ID> = <expected "
+                            f"result> — <the requirement text or owner answer that decides it>`")
         else:
-            found[key] = reason
+            found[key] = value
     return found, problems
 
 
@@ -416,43 +422,68 @@ def _by_id(headers, rows):
     return {get(r, i).replace(OBSOLETE, "").strip(): r for r in rows if get(r, i).strip()}
 
 
+def _canon(header):
+    h = header.strip().lower()
+    return COLUMN_ALIASES.get(h, h)
+
+
+def _read(path):
+    """Return (text, problem) for a file the round check needs."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return f.read(), None
+    except OSError as e:
+        return None, f"cannot read {path}: {e.strerror}"
+    except UnicodeDecodeError:
+        return None, f"cannot read {path}: not UTF-8 text"
+
+
+def _snapshot(headers, rows, where):
+    """Return ({id: {canonical column: cell}}, problems) for one table of the chain."""
+    canon = [_canon(h) for h in headers]
+    problems = [f"{where}: no {c} column" for c in ("id", "expected result") if c not in canon]
+    out = {}
+    for r in rows:
+        cells = {c: get(r, i) for i, c in enumerate(canon)}
+        key = cells.get("id", "").replace(OBSOLETE, "").strip()
+        if not key:
+            continue
+        if key in out:
+            problems.append(f"{where}: duplicate ID {key}")
+        cells["obsolete"] = "y" if is_obsolete(headers, r) else ""
+        out[key] = cells
+    return out, problems
+
+
 def round_delta(old, new):
-    """Return (added, changed, {id: new expected result}) between two (headers, rows) tables.
-
-    Changed means any shared column but the Test Case title moved, the OBSOLETE marker
-    included; a deleted ID counts as changed too, since --diff already fails on it.
-    """
-    (oh, o_rows), (nh, n_rows) = old, new
-    o, n = _by_id(oh, o_rows), _by_id(nh, n_rows)
-    oe, ne = col(oh, "expected result", "expected"), col(nh, "expected result", "expected")
-    shared = [h.lower() for h in nh if col(oh, h.lower()) is not None and h.lower() != "test case"]
-    # the marker may sit in the title cell, and obsoleting a case is a change
-    o_obs = {k for k, r in o.items() if is_obsolete(oh, r)}
-    n_obs = {k for k, r in n.items() if is_obsolete(nh, r)}
+    """Return what changed between two snapshots: added, changed, deleted, the cases whose
+    only change is a title or Automatable, {id: new expected result}, and moved columns."""
+    o, n = old, new
+    o_cols = set().union(*(r.keys() for r in o.values())) if o else set()
+    n_cols = set().union(*(r.keys() for r in n.values())) if n else set()
     added = [k for k in n if k not in o]
-    changed = [k for k in o if k not in n]
-    expected = {}
+    deleted = [k for k in o if k not in n]
+    changed, minor, expected = [], [], {}
     for k in (k for k in n if k in o):
-        if (k in o_obs) != (k in n_obs) or any(get(o[k], col(oh, h)) != get(n[k], col(nh, h))
-                                               for h in shared):
+        moved = {c for c in o_cols | n_cols if o[k].get(c, "") != n[k].get(c, "")}
+        if moved - NON_MATERIAL:
             changed.append(k)
-        if get(o[k], oe) != get(n[k], ne):
-            expected[k] = get(n[k], ne)
-    return added, changed, expected
+        elif moved:
+            minor.append(k)
+        if o[k].get("expected result", "") != n[k].get("expected result", ""):
+            expected[k] = n[k].get("expected result", "")
+    return added, changed, deleted, minor, expected, sorted(o_cols ^ n_cols)
 
 
-def _round_table(text):
+def _round_tables(text):
+    tables = []
     for block in _blocks(text):
         if len(block) < 3 or not _is_separator(block[1]):
             continue
         headers = [h.lower() for h in _cells(block[0])]
         if "round" in headers and "status" in headers:
-            return headers, [_cells(l) for l in block[2:]]
-    return None
-
-
-def _is_tbd(value):
-    return value.strip().upper().startswith("TBD")
+            tables.append((headers, [_cells(l) for l in block[2:]]))
+    return tables
 
 
 def check_rounds(headers, rows, text, log_path):
@@ -463,14 +494,16 @@ def check_rounds(headers, rows, text, log_path):
     live table, never taken from the log. The loop has no fixed cap but three ways to end
     — converged, escalated, incomplete — and the log must show which.
     """
-    try:
-        with open(log_path, encoding="utf-8-sig") as f:
-            found = _round_table(f.read())
-    except OSError as e:
-        return "", [f"--rounds: cannot read {log_path}: {e.strerror}"]
-    if found is None:
-        return "", [f"--rounds: no table with Round and Status columns in {log_path}"]
-    cols, log = found
+    log_text, err = _read(log_path)
+    if err:
+        return "", [f"--rounds: {err}"]
+    tables = _round_tables(log_text)
+    if len(tables) != 1:
+        return "", [f"--rounds: {log_path} needs exactly one table with Round | Status | Note "
+                    f"columns, found {len(tables)}"]
+    cols, log = tables[0]
+    if cols != ROUND_LOG_COLUMNS:
+        return "", [f"--rounds: round log columns are {' | '.join(cols)} — use Round | Status | Note"]
     if not log:
         return "", [f"--rounds: {log_path} logs no round"]
 
@@ -488,54 +521,63 @@ def check_rounds(headers, rows, text, log_path):
             problems.append(f"round {n}: unknown Status '{r.get('status', '')}' "
                             f"(use {', '.join(sorted(ROUND_STATUSES))})")
         snap = os.path.join(folder, f"round-{n}.md")
-        try:
-            with open(snap, encoding="utf-8-sig") as f:
-                table = parse_table(f.read())
-        except OSError:
-            problems.append(f"round {n}: no snapshot {snap} — copy the table there before "
-                            f"merging the round's findings")
+        snap_text, err = _read(snap)
+        if err:
+            problems.append(f"round {n}: {err} — copy the table to {snap} before merging the "
+                            f"round's findings")
             continue
-        if not table[0]:
-            problems.append(f"round {n}: {snap} holds no test case table")
+        table, snap_problems = _snapshot(*parse_table(snap_text), snap)
+        problems += snap_problems
         rounds.append((n, status, r.get("note", "").strip(), table))
+    final, final_problems = _snapshot(headers, rows, "the table")
+    problems += final_problems
     if problems:
         return "", problems
 
     settled, problems = settled_cases(text)
-    final = (headers, rows)
-    by_id = _by_id(headers, rows)
     i_req = col(headers, "req", "requirement")
-    i_exp, i_auto = col(headers, "expected result", "expected"), col(headers, "automatable")
+    by_id = _by_id(headers, rows)
     streak, history, hot, prev = 0, {}, Counter(), ""
     for k, (n, status, note, table) in enumerate(rounds):
         after = rounds[k + 1][3] if k + 1 < len(rounds) else final
-        added, changed, expected = round_delta(table, after)
-        material = bool(added or changed)
-        if prev == "converged":
-            problems.append(f"round {n} follows a converged round — that loop is finished; "
-                            f"start a new log for a new review")
-        if prev == "escalated" and not note:
-            problems.append(f"round {n} resumes after escalated — its Note must record the "
-                            f"owner's answer")
+        added, changed, deleted, minor, expected, columns = round_delta(table, after)
+        material = bool(added or changed or deleted or columns)
+        if prev == "converged" and not note.lower().startswith("reopened:"):
+            problems.append(f"round {n} follows a converged round — its Note must start "
+                            f"`reopened:` with why the table changed after review")
+        if prev == "escalated" and not note.lower().startswith("owner:"):
+            problems.append(f"round {n} resumes after escalated — its Note must start `owner:` "
+                            f"with the owner's answer")
+        for tc in deleted:
+            problems.append(f"round {n}: {tc} was deleted — IDs are permanent, mark it "
+                            f"{OBSOLETE} instead")
+        if columns:
+            problems.append(f"round {n}: columns changed ({', '.join(columns)}) — keep the "
+                            f"table's columns fixed during review")
         if status == "converged" and material:
             problems.append(f"round {n}: logged converged but added {len(added)} and changed "
                             f"{len(changed)} cases — a converged round adds and changes nothing")
         if status == "merged" and not material:
             problems.append(f"round {n}: logged merged but changed no case — log it converged")
         if status in STOPS:
-            if material:
-                problems.append(f"round {n}: logged {status} but its findings were merged — a "
-                                f"stopped round merges nothing and lists them in its Note")
+            if material or minor:
+                problems.append(f"round {n}: logged {status} but the table changed — a stopped "
+                                f"round merges nothing and lists its findings in its Note")
             if not note:
                 problems.append(f"round {n}: {status} needs a Note — the question for the owner "
                                 f"or what was left unmerged")
-            streak = 0
-        elif streak >= MATERIAL_ROUND_LIMIT:
+        if status not in STOPS and streak >= MATERIAL_ROUND_LIMIT:
             problems.append(f"round {n} ran after {MATERIAL_ROUND_LIMIT} rounds that kept finding "
                             f"gaps — log it escalated, group the gaps by requirement and ask the "
                             f"requirement owner before another round")
             streak = 0
-        streak = streak + 1 if material and status not in STOPS else 0
+        # only asking the owner clears the count; being made to stop does not
+        if status == "escalated":
+            streak = 0
+        elif material:
+            streak += 1
+        elif status != "incomplete":
+            streak = 0
         for tc in added + changed:
             for req in _split_reqs(get(by_id.get(tc, []), i_req)):
                 hot[req] += 1
@@ -546,22 +588,27 @@ def check_rounds(headers, rows, text, log_path):
         problems.append(f"round log ends on '{prev}' — run another round, or log escalated "
                         f"(asking the owner) or incomplete (made to stop)")
 
+    for tc, value in settled.items():
+        if tc not in final:
+            problems.append(f"settled: {tc} is not a case in the table")
+        elif final[tc].get("expected result", "") != value:
+            problems.append(f"settled: {tc} settles `{value}` but the table says "
+                            f"`{final[tc].get('expected result', '')}`")
     for tc, changes in history.items():
-        row = by_id.get(tc)
-        if len(changes) < 2 or row is None or is_obsolete(headers, row) or tc in settled:
+        row = final.get(tc)
+        if len(changes) < 2 or row is None or row["obsolete"] or tc in settled:
             continue
         where = ", ".join(str(n) for n, _ in changes)
-        rewritten = [n for n, v in changes[2:] if not _is_tbd(v)]
+        rewritten = [n for n, v in changes[2:] if not v.startswith(TBD_MARK)]
         if rewritten:
             problems.append(f"{tc}: expected result rewritten in round "
-                            f"{', '.join(map(str, rewritten))} after changing twice — freeze it")
-        if not (_is_tbd(get(row, i_exp)) and get(row, i_auto).strip() == "N"):
+                            f"{', '.join(map(str, rewritten))} after changing twice — the only "
+                            f"third change is the freeze")
+        if not (row.get("expected result", "").startswith(TBD_MARK)
+                and row.get("automatable", "").strip() == "N"):
             problems.append(f"{tc}: expected result changed in rounds {where} — re-derive it from "
-                            f"the requirement text and record a settled comment citing it, or set "
-                            f"it to TBD with Automatable N and ask the owner")
-    for tc in settled:
-        if tc not in by_id:
-            problems.append(f"settled: {tc} is not a case in the table")
+                            f"the requirement text and record `settled: {tc} = <value> — <text>`, "
+                            f"or set it to `{TBD_MARK}` with Automatable N and ask the owner")
 
     out = ["## Rounds", "", f"rounds: {len(rounds)}   last: {prev}"]
     if hot:
@@ -826,7 +873,7 @@ def selfcheck():
     _, probs = rounds(t2, [t1], "| 1 | converged | |\n")
     assert any("logged converged but added 1" in p for p in probs), "a lone converged row is checked"
     _, probs = rounds(t2, [], "| 1 | converged | |\n")
-    assert any("no snapshot" in p for p in probs), probs
+    assert any("copy the table to" in p for p in probs), probs
     _, probs = rounds(t2, [t1, t2], "| 1 | merged | |\n")
     assert any("ends on 'merged'" in p for p in probs), probs
     _, probs = rounds(t1, [t1, t1], "| 1 | merged | |\n| 2 | converged | |\n")
@@ -841,7 +888,7 @@ def selfcheck():
     _, probs = rounds(table(tbd), late + [table(tbd)], log4.replace("| 4 | converged", "| 4 | merged")
                       + "| 5 | converged | |\n")
     assert any("rewritten in round 3" in p for p in probs), "a third rewrite before the freeze"
-    settled = "\n<!-- settled: TC-R-001 — R1 says saved twice, re-derived from the text -->\n"
+    settled = "\n<!-- settled: TC-R-001 = saved twice — R1 says saved twice -->\n"
     assert rounds(table(a3), flip, "| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n",
                   settled)[1] == [], "a settled comment keeps a re-derived value"
     grow = [table(*[(f"TC-R-{i:03}", "R1", "x", "Y") for i in range(1, n + 1)]) for n in range(1, 8)]
@@ -851,10 +898,10 @@ def selfcheck():
     esc = "".join(f"| {n} | merged | |\n" for n in range(1, 6)) + "| 6 | escalated | asked R1 owner |\n"
     assert rounds(grow[5], grow[:6], esc)[1] == [], "escalating after five rounds is the fix"
     _, probs = rounds(grow[6], grow[:6], esc)
-    assert any("logged escalated but its findings were merged" in p for p in probs), probs
-    resumed = esc + "| 7 | merged | |\n| 8 | converged | |\n"
+    assert any("logged escalated but the table changed" in p for p in probs), probs
+    resumed = esc + "| 7 | merged | resumed |\n| 8 | converged | |\n"
     _, probs = rounds(grow[6], grow[:7] + [grow[6]], resumed)
-    assert any("Note must record the owner's answer" in p for p in probs), probs
+    assert any("must start `owner:`" in p for p in probs), probs
     _, probs = rounds(t2, [t1, t2], "| x | merged | |\n| 2 | converged |\n")
     assert any("Round is 'x'" in p for p in probs) and any("2 cells for 3" in p for p in probs), probs
     _, probs = rounds(t2, [t1, t2, t2], "| 1 | merged | |\n| 2 | converged | |\n| 3 | converged | |\n")
@@ -864,6 +911,36 @@ def selfcheck():
         "rewording a title alone converges"
     _, probs = rounds(titled.format("[OBSOLETE] old"), [titled.format("old")], "| 1 | converged | |\n")
     assert any("logged converged" in p for p in probs), "obsoleting a case is a change"
+    wrong = "\n<!-- settled: TC-R-001 = pending — R1 says pending -->\n"
+    _, probs = rounds(table(a3), flip, "| 1 | merged | |\n| 2 | merged | |\n| 3 | converged | |\n", wrong)
+    assert any("settles `pending` but the table says" in p for p in probs), "settled binds its value"
+    junk = ("TC-R-001", "R1", "TBDonsense", "N")
+    _, probs = rounds(table(junk), flip + [table(junk)], log4)
+    assert any("changed in rounds" in p for p in probs), "only the documented TBD marker freezes"
+    inc = "".join(f"| {n} | merged | |\n" for n in range(1, 6)) + "| 6 | incomplete | left R1 |\n"
+    _, probs = rounds(grow[6], grow[:6] + [grow[5], grow[6]], inc + "| 7 | merged | |\n| 8 | converged | |\n")
+    assert any(p.startswith("round 7 ran after 5 rounds") for p in probs), "incomplete does not reset"
+    aliased = "| ID | Expected Result | Distinguishes from |\n| - | - | - |\n| TC-R-001 | saved | x |\n"
+    _, probs = rounds(table(a2), [aliased], "| 1 | converged | |\n")
+    assert any("logged converged" in p for p in probs), "an alias rename does not hide a change"
+    assert any("columns changed" in p for p in probs), "a dropped column is a change"
+    _, probs = rounds(t1, [t2, t1], "| 1 | merged | |\n| 2 | converged | |\n")
+    assert any("TC-R-002 was deleted" in p for p in probs), probs
+    _, probs = rounds(table(a1, a1), [t1], "| 1 | converged | |\n")
+    assert any("duplicate ID TC-R-001" in p for p in probs), probs
+    flip_auto = ("TC-R-001", "R1", "saved", "N")
+    assert rounds(table(flip_auto), [t1], "| 1 | converged | |\n")[1] == [], "step 7 Y→N is not review"
+    retitled = titled.format("new title")
+    _, probs = rounds(retitled, [titled.format("old")], "| 1 | escalated | asked |\n")
+    assert any("stopped round merges nothing" in p for p in probs), "a stopped round changes nothing"
+    with tempfile.TemporaryDirectory() as d:
+        bad = os.path.join(d, "rounds.md")
+        with open(bad, "wb") as f:
+            f.write(b"\xff")
+        assert "not UTF-8" in check_rounds(*parse_table(t1), t1, bad)[1][0]
+        with open(bad, "w", encoding="utf-8") as f:
+            f.write("| Round | Status |\n| - | - |\n| 1 | converged |\n")
+        assert "use Round | Status | Note" in check_rounds(*parse_table(t1), t1, bad)[1][0]
     assert "cannot read" in check_rounds(*parse_table(t1), t1, "/nonexistent/rounds.md")[1][0]
 
     print("selfcheck ok")
