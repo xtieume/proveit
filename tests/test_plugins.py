@@ -63,6 +63,16 @@ class PluginTests(unittest.TestCase):
             module.register(ctx)
             self.assertEqual(ctx.skills, {'fixture': 'fixture skill'})
 
+    def test_skill_descriptions_state_when_to_use(self):
+        # Hosts truncate descriptions in skill listings, so the trigger must come first.
+        bad = {}
+        for path in sorted((ROOT / '.agents/skills').glob('*/SKILL.md')):
+            lines = path.read_text(encoding='utf-8').splitlines()
+            description = next((l[len('description: '):] for l in lines if l.startswith('description: ')), '')
+            if not description.startswith('Use when') or len(description) > 1024:
+                bad[path.parent.name] = description[:60]
+        self.assertEqual(bad, {})
+
     def test_every_manifest_names_the_same_plugin(self):
         claude = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())
         drift = {}
