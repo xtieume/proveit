@@ -157,14 +157,17 @@ those snapshots, so the log records only the decision:
 beyond its title or a step-7 `Automatable` flip), `escalated` (stopped to ask the requirement
 owner: Note holds the question) or `incomplete` (made to stop, the unconverged loop above: Note
 holds what was left unmerged). A stopped round changes nothing in the table. The round after
-`escalated` starts its Note `owner:` with the answer; a round after `converged` starts it
-`reopened:` with why. Columns stay fixed and IDs are never deleted during review.
+`escalated` starts its Note `owner:` with the answer, and may set any case that answer decides.
+Changing the table after `converged` (step 3 re-run, a new requirement) reopens review: snapshot
+it as the next round and start its Note `reopened:` with why. Columns stay fixed and IDs are
+never deleted during review.
 
 * **A case whose expected result changes in a second round** → re-derive it from the
   requirement text before touching it again (rule 5). The text settles it → keep that value and
-  record `<!-- settled: TC-XXX-0NN = <expected result> — <the text that decides it> -->`. Two
-  readings genuinely have text behind them → `TBD — requirement clarification needed`,
-  `Automatable: N`, the question in step 8. The freeze is the only third change allowed.
+  record ``<!-- settled: TC-XXX-0NN = `<expected result>` — <the text that decides it> -->``.
+  Two readings genuinely have text behind them → `TBD — requirement clarification needed`
+  (the question may follow after a space), `Automatable: N`, the question in step 8. Short of
+  the owner's answer, the freeze is the only third change allowed.
 * **Five rounds in a row that changed cases** → log the next round `escalated`: group the gaps
   by requirement (step 6 prints the most-changed) and ask the owner whether the spec or a
   shared cause is wrong before another round. Being made to stop (`incomplete`) does not reset
@@ -224,7 +227,8 @@ Use the test framework already in the repo — its runner, its helpers, its fixt
 
 The row's Steps and Expected Result are the test body and its assertion. If the code cannot express the row, the row was wrong — fix the row, never let the two drift apart silently.
 
-**Run the suite and report the real output.** A failing test is a finding — a bug in the code under test, or an expected result that contradicts it — never something to delete, skip, or weaken into passing. A `Y` case that turns out to be unimplementable (missing fixture, unscriptable external system) flips to `N` with the reason in the row; no stubs, no skipped tests left behind.
+**Run the suite and report the real output.** A failing test is a finding — a bug in the code under test, or an expected result that contradicts it — never something to delete, skip, or weaken into passing. A `Y` case that turns out to be unimplementable (missing fixture, unscriptable external system) flips to `N` with the reason appended to its Test Case title, e.g. `(not automatable: no
+payment sandbox)`, so the change does not reopen review; no stubs, no skipped tests left behind.
 
 ### 8. Report
 
