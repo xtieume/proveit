@@ -24,7 +24,7 @@ Never stop at the happy paths.
 
 Deliverable is `paths.testcases` (`.testcases/runs/<id>/testcase/testcases.md`) plus
 whatever ships as runnable tests. Editing that table invalidates proof; put it in the repo
-only if the user names a path. The run is not finished until `summarize.py` exits clean (step 6).
+only if the user names a path. The run is not finished until step 6's completion check exits 0.
 
 ## Select the persistent run
 
@@ -144,41 +144,32 @@ Run **two reviewers per round, in parallel**, each carrying the Arithmetic lens 
 
 Each returns only: (1) dimensions with no case, (2) duplicates, (3) weak cases — vague steps, missing/untestable expected result, no traceability, (4) expected results contradicting the requirement. Merge the two, drop overlap.
 
-**Repeat until a round converges** — adds no case and changes nothing but a case's `Test Case` title or a `Y` → `N` `Automatable` flip. Strip the previous round's notes first; a reviewer that sees them agrees instead of re-deriving. No fixed cap: any other change means another round. Rounds do not stop because a number was reached — if P0/P1 gaps are still appearing at round 4, run round 5, and if you are made to stop while they are, report the loop **unconverged** rather than finished. Stopping early and converging are different outcomes and never share a word.
+**Repeat until a round converges** — adds no case, changes no expected result. Strip the previous round's notes first; a reviewer that sees them agrees instead of re-deriving. No fixed cap: P0/P1 gaps mean another round, P2 wording tweaks end the loop. Rounds do not stop because a number was reached — if P0/P1 gaps are still appearing at round 4, run round 5, and if you are made to stop while they are, report the loop **unconverged** rather than finished. Stopping early and converging are different outcomes and never share a word.
 
-**Log every round** in `$TESTCASE_DIR/rounds.md`, and before merging round `n`'s findings
-copy the table to `$TESTCASE_DIR/round-<n>.md`. Step 6 measures what each round changed from
-those snapshots, so the log records only the decision:
+**Log every round** in `$TESTCASE_DIR/rounds.md`, one row per round, before starting the next:
 
-| Round | Status | Note |
-| ----- | ------ | ---- |
+| Round | Status | Affected | Decision |
+| ----- | ------ | -------- | -------- |
 
-`Status` is `merged` (findings merged, loop goes on), `converged` (no case added or changed
-beyond its title or an `Automatable` flip from `Y` to `N`, which never needs another round), `escalated` (stopped to ask the requirement
-owner: Note holds the question) or `incomplete` (made to stop, the unconverged loop above: Note
-holds what was left unmerged). A stopped round changes nothing in the table. The round after
-`escalated` starts its Note `owner:` with the answer, and may set any case that answer decides.
-Changing the table after `converged` (step 3 re-run, a new requirement) reopens review: snapshot
-it as the next round and start its Note `reopened:` with why; every case's change history
-starts afresh there, so update or drop a `settled` comment the new requirement overrides.
-Columns stay fixed and IDs are never deleted, across a reopen too.
+`Affected` names the cases or requirements whose P0/P1 findings the round merged (`—` for
+none). `Status` is one of:
 
-* **A case whose expected result changes in a second round** → re-derive it from the
-  requirement text before touching it again (rule 5). The text settles it → keep that value and
-  record ``<!-- settled: TC-XXX-0NN = `<expected result>` — <the text that decides it> -->``
-  (a value holding backticks uses a longer backtick run with a space inside each end, as in Markdown: ``` `` HTTP `409` `` ```).
-  Two readings genuinely have text behind them → `TBD — requirement clarification needed`
-  (the question may follow after a space), `Automatable: N`, the question in step 8. Short of
-  the owner's answer, the freeze is the only third change allowed.
-* **Five rounds in a row that changed cases** → log the next round `escalated`: group the gaps
-  by requirement (step 6 prints the most-changed) and ask the owner whether the spec or a
-  shared cause is wrong before another round. Being made to stop (`incomplete`) does not reset
-  the count; only the owner's answer does.
+* `merged` — findings merged, another round follows.
+* `converged` — no P0/P1 finding (P2 wording tweaks may still be applied). Copy the table to
+  `$TESTCASE_DIR/reviewed.md`; the loop is over.
+* `rebuilt` — went back to the source: re-read the requirement, rebuilt the coverage map and
+  redid the affected cases. `Decision` quotes the requirement text that settles it.
+* `escalated` — the source does not settle it. `Decision` holds the question for the
+  requirement owner; stop until answered, then the next round's `Decision` records the answer.
+* `incomplete` — made to stop: the unconverged loop above. `Decision` lists what was left.
 
-The log is checked against the snapshots, not against the truth: whether a citation or an
-owner's answer is real, when a snapshot was taken, and whether the reviewers ran independently
-stay your responsibility. An `owner:` round and a `settled` comment exempt the whole case they
-name, so name only cases the answer or the text actually decides.
+**When the same requirement changes in two rounds running, go back to the source** — the
+spec is ambiguous or a shared cause sits upstream, and another round of patching cases will not
+fix it. The next round is `rebuilt` (the text settles it) or `escalated` (it does not), never
+another `merged`. Never invent an expected result to end the loop: a case the text cannot
+settle is `TBD — requirement clarification needed`, `Automatable: N`, and a `Decision` names its
+ID with the question. **Five `merged` rounds in a row** without a `rebuilt` or `escalated` stop
+the same way, whatever they touched.
 
 No subagent tool, or a reviewer that died mid-run (rate limit, crash — quote the error in the
 table): do pass 2 inline, one lens at a time, re-deriving the coverage map from the requirement
@@ -204,10 +195,18 @@ python3 scripts/summarize.py "$TESTCASES"                                      #
 python3 scripts/summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt"   # missing cases
 python3 scripts/summarize.py "$TESTCASES" --csv "$TESTCASE_DIR/out.csv"        # export
 python3 scripts/summarize.py --diff "$TESTCASE_DIR/previous.md" "$TESTCASES"
-python3 scripts/summarize.py "$TESTCASES" --rounds "$TESTCASE_DIR/rounds.md"  # pass 2 log + snapshots
 ```
 
-Fix every reported problem, re-run until clean.
+**Completion check — required, and the one that decides whether the run is finished:**
+
+```bash
+python3 scripts/summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt" --rounds "$TESTCASE_DIR/rounds.md"
+```
+
+Exit `0`: converged and clean. Exit `3`: the loop is paused (`escalated` or `incomplete`) — do
+not start step 7; go to step 8 and lead with the pause. Exit `1`: fix every reported problem and
+re-run. It also fails when the table changed after `reviewed.md` was taken — beyond a reworded
+title or a step-7 `Y` → `N` flip, such a change needs a review round of its own.
 
 **Two-way traceability.** The table proves case → requirement; `--requirements` proves the reverse. Feed it the step-1 IDs, one per line (`R1: description` fine, `#` comments skipped) — it names the requirements nothing traces to, a gap no review of the table can see.
 
@@ -220,11 +219,11 @@ Fix every reported problem, re-run until clean.
 
 No reason = lint error. Stale (requirement gained risk cases, or has no live case) = reported for removal. Rule 6, made checkable.
 
-**Re-running against an updated requirement.** Copy the current table to `$TESTCASE_DIR/previous.md` first, `--diff` afterwards: reports added/changed/newly-`[OBSOLETE]`, **fails** on an ID deleted outright — the mistake that silently breaks downstream tools.
+**Re-running against an updated requirement.** Start a new round log (move `rounds.md` and `reviewed.md` aside). Copy the current table to `$TESTCASE_DIR/previous.md` first, `--diff` afterwards: reports added/changed/newly-`[OBSOLETE]`, **fails** on an ID deleted outright — the mistake that silently breaks downstream tools.
 
 ### 7. Implement the automatable cases
 
-The table is the spec; the runnable tests are the other half of the deliverable. Implement every `Automatable: Y` case, unless the user asked for the table only.
+The table is the spec; the runnable tests are the other half of the deliverable. Implement every `Automatable: Y` case, unless the user asked for the table only. Start only once step 6's completion check exits 0.
 
 Use the test framework already in the repo — its runner, its helpers, its fixtures — and put the files where that repo already puts tests. No new dependency, no second harness alongside the existing one. No framework at all: say so and stop here rather than picking one unasked.
 
@@ -234,12 +233,11 @@ Use the test framework already in the repo — its runner, its helpers, its fixt
 
 The row's Steps and Expected Result are the test body and its assertion. If the code cannot express the row, the row was wrong — fix the row, never let the two drift apart silently.
 
-**Run the suite and report the real output.** A failing test is a finding — a bug in the code under test, or an expected result that contradicts it — never something to delete, skip, or weaken into passing. A `Y` case that turns out to be unimplementable (missing fixture, unscriptable external system) flips to `N` with the reason appended to its Test Case title, e.g. `(not automatable: no
-payment sandbox)`, so the change does not reopen review; no stubs, no skipped tests left behind.
+**Run the suite and report the real output.** A failing test is a finding — a bug in the code under test, or an expected result that contradicts it — never something to delete, skip, or weaken into passing. A `Y` case that turns out to be unimplementable (missing fixture, unscriptable external system) flips to `N` with the reason appended to its Test Case title, e.g. `(not automatable: no payment sandbox)`; no stubs, no skipped tests left behind.
 
 ### 8. Report
 
-Give the user: the file path (+ CSV if exported), the script's coverage summary, the test run result and where the tests live, and a `## Remaining Questions / Assumptions` section for anything that blocked confident design.
+Lead with how the review loop ended — `converged at round N`, or paused with the owner's question or the findings left — exactly as the completion check printed it. Then give the user: the file path (+ CSV if exported), the script's coverage summary, the test run result and where the tests live, and a `## Remaining Questions / Assumptions` section for anything that blocked confident design.
 
 A case that failed against the current build is a finding, not a footnote: write it up with `references/bug-report.md`, carrying the case ID and its requirement ID.
 
