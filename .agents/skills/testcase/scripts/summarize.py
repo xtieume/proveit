@@ -470,7 +470,7 @@ def check_rounds(text, log_path):
         if status not in ROUND_STATUSES:
             problems.append(f"round {n}: unknown Status '{r.get('status', '')}' "
                             f"(use {', '.join(sorted(ROUND_STATUSES))})")
-        affected = {a for a in _split_reqs(r.get("affected", "")) if a not in ("—", "-")}
+        affected = {norm(a): a for a in _split_reqs(r.get("affected", "")) if a not in ("—", "-")}
         log.append((n, status, affected, r.get("decision", "").strip()))
     if not log:
         problems.append(f"--rounds: {log_path} logs no round")
@@ -492,7 +492,7 @@ def check_rounds(text, log_path):
                     "incomplete": "the findings left unmerged"}[status]
             problems.append(f"round {n}: {status} needs a Decision — {what}")
         if status == "converged" and affected:
-            problems.append(f"round {n}: converged but lists affected {', '.join(sorted(affected))} "
+            problems.append(f"round {n}: converged but lists affected {', '.join(sorted(affected.values()))} "
                             f"— a converged round merges no P0/P1 finding")
         if status == "merged" and not affected:
             problems.append(f"round {n}: merged but lists nothing affected — log it converged")
@@ -503,7 +503,7 @@ def check_rounds(text, log_path):
             owed, streak, last_merged = "", 0, None
         elif status == "merged":
             # REG findings have no requirement to go back to; they count only toward the streak
-            again = sorted((affected & last_merged) - {"REG"}) if last_merged is not None else []
+            again = sorted(affected[a] for a in affected.keys() & last_merged if a != norm("REG")) if last_merged is not None else []
             streak += 1
             last_merged = affected
             if again and not owed:
@@ -516,7 +516,7 @@ def check_rounds(text, log_path):
     asked = " ".join(d for _, s_, _, d in log if s_ in PAUSES)
     open_tbd = []
     for tc, row in live.items():
-        if row["obsolete"] or not row.get("expected result", "").startswith(TBD_MARK):
+        if row["obsolete"] or not row.get("expected result", "").lstrip(" `*_").startswith(TBD_MARK):
             continue
         open_tbd.append(tc)
         if row.get("automatable", "").strip() != "N":
@@ -844,6 +844,10 @@ def selfcheck():
     assert loop(live, reg, live)[1] == [], "REG findings are not one requirement"
     reg6 = "".join(f"| {n} | merged | REG | |\n" for n in range(1, 7)) + "| 7 | converged | — | |\n"
     assert flagged("round 6: 5 merged rounds in a row", live, reg6, live), "REG still counts toward five"
+    assert flagged("r1 changed in two merged rounds running", live, "| 1 | merged | R1 | |\n| 2 | merged | r1 | |\n| 3 | converged | — | |\n", live), "IDs compare like coverage"
+    assert loop(live, "| 1 | merged | reg | |\n| 2 | merged | REG | |\n| 3 | converged | — | |\n", live)[1] == []
+    tbd_code = tbd.replace("TBD — requirement clarification needed", "`TBD — requirement clarification needed`")
+    assert flagged("converged with open questions (TC-L-002)", tbd_code, "| 1 | converged | — | |\n", tbd_code), "a formatted marker is still frozen"
     assert flagged("converged but lists affected", live, "| 1 | converged | R1 | |\n", live)
     assert flagged("merged but lists nothing", live, "| 1 | merged | — | |\n| 2 | converged | — | |\n", live)
     assert flagged("follows a converged round", live, done + "| 3 | merged | R1 | |\n", live)
