@@ -11,7 +11,7 @@ Reading the test cases finds formatting problems; it cannot find what is missing
 
 **1. Get the requirement.**
 
-Not provided → ask, saying why: without it you can only check wording, not coverage. Never assume the existing cases describe the requirement — that assumption is what lets a missing dimension survive review.
+Not provided → ask, saying why: without it you can only check wording, not coverage. Give each requirement statement an ID and write them to `$GOAL_DIR/reqs.txt`, as SKILL.md step 1 and step 3 do; the completion check reads it. Never assume the existing cases describe the requirement — that assumption is what lets a missing dimension survive review.
 
 **2. Build the coverage map from the requirement.**
 
@@ -44,10 +44,15 @@ Do not rewrite a case that is fine. A review touching everything is indistinguis
 **6. Lint the merged list.**
 
 Write the combined file to `$TESTCASES` (or the recorded explicit output). Run
-`python3 scripts/summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt"` with
+`python3 scripts/summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt" --rounds "$TESTCASE_DIR/rounds.md"`
+— the same completion check as SKILL.md step 6, with the second pass logged the same way — with
 the step-2 IDs — the highest-value check in review mode: a list someone else wrote is exactly where a whole requirement has no case at all. Keep requirements outside this review's scope.
 
 ## Reporting
+
+Lead with how the review loop ended, as the completion check printed it. When it is
+paused, say so first, give the owner's question or the findings left, and mark the dimensions
+that depend on them as partial.
 
 Verdict per dimension, not just per case:
 

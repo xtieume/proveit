@@ -8,6 +8,7 @@ So is deciding whether the table is actually risk-covering or just happy-path he
     python3 summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt"
     python3 summarize.py "$TESTCASES" --csv "$TESTCASE_DIR/out.csv"
     python3 summarize.py --diff "$TESTCASE_DIR/previous.md" "$TESTCASES"
+    python3 summarize.py "$TESTCASES" --rounds "$TESTCASE_DIR/rounds.md"   # exit 3 = paused
     python3 summarize.py --selfcheck
 """
 
@@ -47,6 +48,16 @@ VAGUE = [
 #   <!-- coverage-ok: R7 — label is display-only, there is no invalid input -->
 SUPPRESS_RE = re.compile(r"<!--\s*coverage-ok:(?P<body>.*?)-->", re.DOTALL)
 SUPPRESS_SPLIT = re.compile(r"\s+(?:—|–|-{1,2})\s+")
+
+# Second-pass round log: one row per review round.
+ROUND_LOG_COLUMNS = ["round", "status", "affected", "decision"]
+ROUND_STATUSES = {"merged", "converged", "rebuilt", "escalated", "incomplete"}
+PAUSES = {"escalated", "incomplete"}
+NEEDS_DECISION = {"rebuilt", "escalated", "incomplete"}
+# Rounds in a row that kept changing cases before the loop must go back to the source.
+MATERIAL_ROUND_LIMIT = 5
+TBD_MARK = "TBD — requirement clarification needed"
+PAUSED_EXIT = 3
 
 
 def _cells(line):
@@ -385,6 +396,162 @@ def diff_tables(old_text, new_text):
     return "\n".join(out), problems
 
 
+def _case_rows(text):
+    """{case ID: {column: cell}} from the case tables parse_table reads, each row keyed by
+    its own table's headers so a column only a later section carries is kept."""
+    tables = []
+    for block in _blocks(text):
+        if len(block) < 3 or not _is_separator(block[1]):
+            continue
+        headers = _cells(block[0])
+        if col(headers, "id") is not None:
+            tables.append((headers, block[2:]))
+    chosen = [t for t in tables if col(t[0], "priority") is not None]
+    if not chosen and tables:
+        chosen = [max(tables, key=lambda t: len(t[1]))]
+    alias = {"expected": "expected result", "requirement": "req"}
+    out = {}
+    for headers, lines in chosen:
+        names = [alias.get(h.lower(), h.lower()) for h in headers]
+        i_id = col(headers, "id")
+        for line in lines:
+            r = _cells(line)
+            tc = get(r, i_id).replace(OBSOLETE, "").strip()
+            if tc:
+                out[tc] = dict(zip(names, r)) | {"obsolete": is_obsolete(headers, r)}
+    return out
+
+
+def changed_since_review(reviewed, live):
+    """IDs whose case differs from the reviewed copy, beyond its title or a Y to N flip."""
+    out = []
+    for tc in sorted(set(reviewed) | set(live)):
+        a, b = reviewed.get(tc), live.get(tc)
+        if a is None or b is None:
+            out.append(tc)
+            continue
+        moved = {c for c in set(a) | set(b) if a.get(c, "") != b.get(c, "")} - {"test case"}
+        if (a.get("automatable", "").strip(), b.get("automatable", "").strip()) == ("Y", "N"):
+            moved.discard("automatable")
+        if moved:
+            out.append(tc)
+    return out
+
+
+def check_rounds(text, log_path):
+    """Return (report, problems, paused) for the second-pass round log.
+
+    The loop has no fixed cap and ends one of three ways: converged, escalated (a question
+    for the requirement owner) or incomplete (made to stop). A requirement affected in two
+    merged rounds running, or five merged rounds in a row, owes a visit to the source: the
+    next round that is not `incomplete` must be `rebuilt` or `escalated`.
+    """
+    try:
+        with open(log_path, encoding="utf-8-sig") as f:
+            log_text = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        return "", [f"--rounds: cannot read {log_path}: {getattr(e, 'strerror', None) or e}"], False
+    tables = [b for b in _blocks(log_text) if len(b) >= 3 and _is_separator(b[1])
+              and "round" in [h.lower() for h in _cells(b[0])]]
+    if len(tables) != 1 or [h.lower() for h in _cells(tables[0][0])] != ROUND_LOG_COLUMNS:
+        return "", [f"--rounds: {log_path} needs exactly one table with columns "
+                    f"Round | Status | Affected | Decision"], False
+
+    problems, log = [], []
+    for n, line in enumerate(tables[0][2:], 1):
+        cells = _cells(line)
+        r = dict(zip(ROUND_LOG_COLUMNS, cells))
+        status = r.get("status", "").strip().lower()
+        if len(cells) != len(ROUND_LOG_COLUMNS):
+            problems.append(f"round log row {n}: {len(cells)} cells for 4 columns — write a "
+                            f"literal pipe as &#124;")
+        if r.get("round", "").strip() != str(n):
+            problems.append(f"round log row {n}: Round is '{r.get('round', '')}' — number rounds 1, 2, 3 …")
+        if status not in ROUND_STATUSES:
+            problems.append(f"round {n}: unknown Status '{r.get('status', '')}' "
+                            f"(use {', '.join(sorted(ROUND_STATUSES))})")
+        affected = {norm(a): a for a in _split_reqs(r.get("affected", "")) if a not in ("—", "-")}
+        log.append((n, status, affected, r.get("decision", "").strip()))
+    if not log:
+        problems.append(f"--rounds: {log_path} logs no round")
+    if problems:
+        return "", problems, False
+
+    owed, streak, last_merged = "", 0, None
+    for k, (n, status, affected, decision) in enumerate(log):
+        prev = log[k - 1][1] if k else ""
+        if prev == "converged":
+            problems.append(f"round {n} follows a converged round — that loop is finished; start "
+                            f"a new log for a new review")
+        if prev == "escalated" and not decision:
+            problems.append(f"round {n} resumes after escalated — record the owner's answer in "
+                            f"its Decision")
+        if status in NEEDS_DECISION and not decision:
+            what = {"rebuilt": "the requirement text that settles it",
+                    "escalated": "the question for the owner",
+                    "incomplete": "the findings left unmerged"}[status]
+            problems.append(f"round {n}: {status} needs a Decision — {what}")
+        if status == "converged" and affected:
+            problems.append(f"round {n}: converged but lists affected {', '.join(sorted(affected.values()))} "
+                            f"— a converged round merges no P0/P1 finding")
+        if status == "merged" and not affected:
+            problems.append(f"round {n}: merged but lists nothing affected — log it converged")
+        if owed and status in ("merged", "converged"):
+            problems.append(f"round {n}: {owed} — this round must be rebuilt (quote the requirement "
+                            f"text that settles it) or escalated (the question for the owner)")
+        if status in ("rebuilt", "escalated"):
+            owed, streak, last_merged = "", 0, None
+        elif status == "merged":
+            # REG findings have no requirement to go back to; they count only toward the streak
+            again = sorted(affected[a] for a in affected.keys() & last_merged if a != norm("REG")) if last_merged is not None else []
+            streak += 1
+            last_merged = affected
+            if again and not owed:
+                owed = f"{', '.join(again)} changed in two merged rounds running"
+            elif streak >= MATERIAL_ROUND_LIMIT and not owed:
+                owed = f"{MATERIAL_ROUND_LIMIT} merged rounds in a row"
+        # incomplete keeps what is owed: being made to stop resolves nothing
+
+    live = _case_rows(text)
+    asked = " ".join(d for _, s_, _, d in log if s_ in PAUSES)
+    open_tbd = []
+    for tc, row in live.items():
+        if row["obsolete"] or not row.get("expected result", "").lstrip(" `*_").startswith(TBD_MARK):
+            continue
+        open_tbd.append(tc)
+        if row.get("automatable", "").strip() != "N":
+            problems.append(f"{tc}: frozen as TBD must be Automatable N")
+        if not re.search(rf"(?<![\w-]){re.escape(tc)}(?![\w-])", asked):
+            problems.append(f"{tc}: frozen as TBD but no escalated or incomplete round names it "
+                            f"— record the question for the owner")
+
+    n, last, _, decision = log[-1]
+    paused = last in PAUSES
+    if last in ("merged", "rebuilt"):
+        problems.append(f"round log ends on {last} — run another round")
+    if last == "converged":
+        if open_tbd:
+            problems.append(f"converged with open questions ({', '.join(open_tbd)}) — the loop "
+                            f"ends escalated until the owner answers")
+        reviewed = os.path.join(os.path.dirname(os.path.abspath(log_path)), "reviewed.md")
+        try:
+            with open(reviewed, encoding="utf-8-sig") as f:
+                copy = _case_rows(f.read())
+        except (OSError, UnicodeDecodeError):
+            copy = None
+        if not copy:
+            problems.append(f"no readable reviewed copy at {reviewed} — copy the table there "
+                            f"when the loop converges")
+        else:
+            moved = changed_since_review(copy, live)
+            if moved:
+                problems.append(f"changed since review: {', '.join(moved)} — move rounds.md and "
+                                f"reviewed.md aside and review the change in a new loop")
+    head = (f"PAUSED at round {n} ({last}): {decision}" if paused
+            else f"converged at round {n}" if last == "converged" else f"unfinished at round {n}")
+    return f"## Review loop\n\n{head}", problems, paused
+
+
 def summary(headers, rows):
     i_cat = col(headers, "category")
     i_pri = col(headers, "priority")
@@ -615,6 +782,103 @@ def selfcheck():
     finally:
         os.unlink(bom_req)
 
+    # Round log: how the second-pass loop ended.
+    tc_head = "| ID | Req | Test Case | Expected Result | Automatable |\n| - | - | - | - | - |\n"
+    def case_table(*cases):
+        return tc_head + "".join(f"| {i} | {q} | {t} | {e} | {a} |\n" for i, q, t, e, a in cases)
+
+    def loop(table, log, reviewed=None):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "rounds.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("| Round | Status | Affected | Decision |\n| - | - | - | - |\n" + log)
+            if reviewed is not None:
+                with open(os.path.join(d, "reviewed.md"), "w", encoding="utf-8") as f:
+                    f.write(reviewed)
+            return check_rounds(table, path)
+
+    def flagged(needle, *args):
+        return any(needle in p for p in loop(*args)[1])
+
+    c1 = ("TC-L-001", "R1", "saves", "saved", "Y")
+    c2 = ("TC-L-002", "R2", "rejects", "rejected", "Y")
+    live = case_table(c1, c2)
+    done = "| 1 | merged | R1 | |\n| 2 | converged | — | |\n"
+    report, probs, paused = loop(live, done, live)
+    assert probs == [] and not paused and "converged at round 2" in report, (probs, report)
+    assert flagged("no readable reviewed copy", live, done)
+    assert flagged("no readable reviewed copy", live, done, "# heading only\n")
+    moved = case_table(c1, ("TC-L-002", "R2", "rejects", "accepted", "Y"))
+    assert flagged("changed since review: TC-L-002", moved, done, live)
+    retitled = case_table(("TC-L-001", "R1", "saves (not automatable: no sandbox)", "saved", "N"), c2)
+    assert loop(retitled, done, live)[1] == [], "a title edit and a Y to N flip are not review changes"
+    sect = ("| ID | Expected Result | Priority |\n| - | - | - |\n| TC-L-001 | saved | P1 |\n\n"
+            "| ID | Expected Result | Channel | Priority |\n| - | - | - | - |\n| TC-L-002 | saved | {} | P1 |\n")
+    assert flagged("changed since review: TC-L-002", sect.format("mobile"), done, sect.format("web"))
+    assert flagged("ends on merged", live, "| 1 | merged | R1 | |\n")
+    report, probs, paused = loop(live, "| 1 | merged | R1 | |\n| 2 | escalated | — | R1: is a draft saved? |\n")
+    assert probs == [] and paused and "PAUSED at round 2 (escalated): R1: is a draft saved?" in report
+    assert flagged("escalated needs a Decision", live, "| 1 | escalated | — | |\n")
+    twice = "| 1 | merged | R1 | |\n| 2 | merged | R1 | |\n"
+    assert flagged("round 3: R1 changed in two merged rounds running", live, twice + "| 3 | merged | R1 | |\n| 4 | converged | — | |\n", live)
+    assert flagged("round 3: R1 changed", live, twice + "| 3 | converged | — | |\n", live), "converging does not skip the source"
+    assert flagged("round 4: R1 changed", live, twice + "| 3 | incomplete | — | R1 left |\n| 4 | merged | R1 | |\n| 5 | converged | — | |\n", live), \
+        "being made to stop does not clear what is owed"
+    fixed = twice + "| 3 | rebuilt | R1 | R1: a draft is saved |\n| 4 | converged | — | |\n"
+    assert loop(live, fixed, live)[1] == [], "rebuilding from the source is the fix"
+    spread = "".join(f"| {n} | merged | R{n} | |\n" for n in range(1, 7)) + "| 7 | converged | — | |\n"
+    assert flagged("round 6: 5 merged rounds in a row", live, spread, live)
+    tbd = case_table(c1, ("TC-L-002", "R2", "rejects", "TBD — requirement clarification needed", "N"))
+    ask = "| 1 | merged | R2 | |\n| 2 | escalated | — | TC-L-002: reject or warn? |\n"
+    report, probs, paused = loop(tbd, ask)
+    assert probs == [] and paused, probs
+    assert flagged("no escalated or incomplete round names it", tbd, "| 1 | merged | R2 | |\n| 2 | incomplete | — | R2 left |\n")
+    assert flagged("converged with open questions (TC-L-002)", tbd, ask + "| 3 | converged | — | owner: later |\n", tbd)
+    tbd_y = tbd.replace("needed | N |", "needed | Y |")
+    assert flagged("TC-L-002: frozen as TBD must be Automatable N", tbd_y, ask)
+    stopped_tbd = "| 1 | merged | R2 | |\n| 2 | incomplete | — | TC-L-002: question unsent, reject or warn? |\n"
+    report, probs, paused = loop(tbd, stopped_tbd)
+    assert probs == [] and paused, "an interrupted freeze may carry the unsent question"
+    assert flagged("converged with open questions", tbd, stopped_tbd + "| 3 | converged | — | |\n", tbd)
+    reg = "| 1 | merged | REG | |\n| 2 | merged | REG | |\n| 3 | converged | — | |\n"
+    assert loop(live, reg, live)[1] == [], "REG findings are not one requirement"
+    reg6 = "".join(f"| {n} | merged | REG | |\n" for n in range(1, 7)) + "| 7 | converged | — | |\n"
+    assert flagged("round 6: 5 merged rounds in a row", live, reg6, live), "REG still counts toward five"
+    assert flagged("r1 changed in two merged rounds running", live, "| 1 | merged | R1 | |\n| 2 | merged | r1 | |\n| 3 | converged | — | |\n", live), "IDs compare like coverage"
+    assert loop(live, "| 1 | merged | reg | |\n| 2 | merged | REG | |\n| 3 | converged | — | |\n", live)[1] == []
+    tbd_code = tbd.replace("TBD — requirement clarification needed", "`TBD — requirement clarification needed`")
+    assert flagged("converged with open questions (TC-L-002)", tbd_code, "| 1 | converged | — | |\n", tbd_code), "a formatted marker is still frozen"
+    assert flagged("converged but lists affected", live, "| 1 | converged | R1 | |\n", live)
+    assert flagged("merged but lists nothing", live, "| 1 | merged | — | |\n| 2 | converged | — | |\n", live)
+    assert flagged("follows a converged round", live, done + "| 3 | merged | R1 | |\n", live)
+    assert flagged("record the owner's answer", live, "| 1 | escalated | — | R1? |\n| 2 | merged | R1 | |\n| 3 | converged | — | |\n", live)
+    assert flagged("write a literal pipe as &#124;", live, "| 1 | rebuilt | R1 | R1 says `read | write` |\n")
+    assert loop(live, "| 1 | rebuilt | R1 | R1 says `read &#124; write` |\n| 2 | converged | — | |\n", live)[1] == []
+    assert flagged("Round | Status | Affected | Decision", live, "")
+    assert "cannot read" in check_rounds(live, "/nonexistent/rounds.md")[1][0]
+    import subprocess
+    clean = ("| ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | "
+             "Distinguishes from | Priority | Automatable | Evidence |\n" + "| - " * 11 + "|\n"
+             "| TC-L-001 | R1 | Negative | rejects | none | enter `0` | rejected | `>=` | P1 | Y | — |\n")
+    gap = clean + "| TC-L-002 | R2 | Positive | saves | none | enter `1` | saved | — | P1 | Y | — |\n"
+    for table, rounds_log, code in ((clean, "| 1 | escalated | — | R1? |\n", PAUSED_EXIT),
+                                    (gap, "| 1 | incomplete | — | R2 risk cases unmerged |\n", PAUSED_EXIT),
+                                    (clean, "| 1 | merged | R1 | |\n", 1)):
+        with tempfile.TemporaryDirectory() as d:
+            for name, body in (("t.md", table), ("rounds.md", "| Round | Status | Affected | Decision |\n"
+                                                 "| - | - | - | - |\n" + rounds_log)):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write(body)
+            run = subprocess.run([sys.executable, os.path.abspath(__file__), os.path.join(d, "t.md"),
+                                  "--rounds", os.path.join(d, "rounds.md")], capture_output=True, text=True)
+            assert run.returncode == code and run.stdout.startswith("## Review loop"), run
+            missing = subprocess.run([sys.executable, os.path.abspath(__file__), os.path.join(d, "t.md"),
+                                      "--requirements", os.path.join(d, "none.txt")],
+                                     capture_output=True, text=True)
+            assert missing.returncode == 1 and "cannot read" in missing.stdout and not missing.stderr, missing
+            if table is gap:
+                assert "Lint (pending: the review loop is paused)" in run.stdout and "R2" in run.stdout
+
     print("selfcheck ok")
 
 
@@ -627,12 +891,17 @@ def main():
                     help="file of requirement IDs, one per line; reports which have no case")
     ap.add_argument("--diff", nargs=2, metavar=("OLD", "NEW"),
                     help="compare two test case tables by ID and exit")
+    ap.add_argument("--rounds", metavar="PATH",
+                    help="second-pass round log; exits 3 while the loop is paused")
     ap.add_argument("--selfcheck", action="store_true", help="run built-in tests and exit")
     args = ap.parse_args()
 
     if args.selfcheck:
         selfcheck()
         return 0
+
+    if args.diff and args.rounds:
+        ap.error("--rounds checks the table file, not --diff; run them separately")
 
     if args.diff:
         old, new = args.diff
@@ -660,24 +929,40 @@ def main():
         print(f"no markdown table found in {args.file}", file=sys.stderr)
         return 1
 
+    paused = False
+    if args.rounds:
+        loop, round_problems, paused = check_rounds(text, args.rounds)
+        paused = paused and not round_problems
+        if loop:
+            print(loop + "\n")
+    else:
+        round_problems = []
+
     print(summary(headers, rows))
 
     suppressed, problems = suppressions(text)
     cov_problems, notes = coverage(headers, rows, suppressed)
-    problems += lint(headers, rows) + cov_problems
+    problems += lint(headers, rows) + cov_problems + round_problems
 
     if args.requirements:
-        req_problems, report = requirement_coverage(headers, rows, read_requirements(args.requirements))
-        print()
-        print(report)
-        problems += req_problems
+        try:
+            req_ids = read_requirements(args.requirements)
+        except (OSError, UnicodeDecodeError) as e:
+            problems.append(f"--requirements: cannot read {args.requirements}: "
+                            f"{getattr(e, 'strerror', None) or e} — write the step-1 requirement "
+                            f"IDs there first")
+        else:
+            req_problems, report = requirement_coverage(headers, rows, req_ids)
+            print()
+            print(report)
+            problems += req_problems
 
     if notes:
         print("\n## Accepted\n")
         for n in notes:
             print(f"- {n}")
 
-    print("\n## Lint\n")
+    print("\n## Lint (pending: the review loop is paused)\n" if paused else "\n## Lint\n")
     if problems:
         for p in problems:
             print(f"- {p}")
@@ -688,7 +973,8 @@ def main():
         to_csv(headers, rows, args.csv)
         print(f"\nCSV written: {args.csv}")
 
-    return 1 if problems else 0
+    # a valid pause outranks the gaps it leaves open: they are reported, the run is paused
+    return PAUSED_EXIT if paused else 1 if problems else 0
 
 
 if __name__ == "__main__":
