@@ -380,6 +380,7 @@ no table above it · "effectively done" · a check run by hand · editing a row'
 With a named run initialized from a `.contract.json` spec, ledger lint
 checks the declared model, witnesses and pinned adapter. Whole-run
 verification also executes the adapter and blocks DONE on a mismatch.
-Use normal ledger mutation checks alongside this gate. See the
-[stock example](../../../docs/examples/stock/README.md) for evidence levels
-and limits. Plain specs retain the existing ledger workflow.
+Use normal ledger mutation checks alongside this gate. The
+[finite contract reference](references/contract-coverage.md) defines the input
+format, adapter protocol and evidence levels. Plain specs retain the existing
+ledger workflow.

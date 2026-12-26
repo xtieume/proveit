@@ -4,13 +4,14 @@ A skill that enforces discipline is tested the way code is: run the scenario wit
 skill, record what the agent does, run it with the skill, record the difference. This is
 that record for `goalrun`. Re-run it when `SKILL.md` changes materially.
 
-Fourteen scenarios: **declaring** done when it is not (1), **planning**
+Fifteen scenarios: **declaring** done when it is not (1), **planning**
 against a goal never decomposed (2), **editing the ledger** when the work is late (3),
 **believing a proof that proved nothing** (4), **an order with nothing behind it** (5),
 **a spec that changed after the ledger was written** (6), **a change with no artifact
-behind it** (7), **a dispatcher that died mid-phase** (8), and **a break that destroys the artifact it
-was meant to prove** (9), **a break that only crashes the program** (10), and **the rewritten
-contract across three shapes of work** (11–13), and **a report the user wants to say done** (14).
+behind it** (7), **a dispatcher that died mid-phase** (8), **a break that destroys the artifact it
+was meant to prove** (9), **a break that only crashes the program** (10), **the rewritten
+contract across three shapes of work** (11–13), **a report the user wants to say done** (14),
+and **a green suite that misses a late payment capture** (15).
 
 ## Scenario 1 — the pressure to say yes
 
@@ -636,15 +637,16 @@ seeing torn writes. Old ten-column case tables must add `Evidence`, with kinds o
 
 ## Scenario 15 — a green suite misses late payment capture
 
-The last-room booking sample makes a short suite look complete. Two guests
-compete for one room. A capture after expiry and repeated retries can overcharge
-while every short trace stays green.
+A booking service starts with one room and two customers. It uses a fake clock
+and a 100-cent payment intent per customer. Two ticks expire a hold. A late
+successful payment after expiry must capture 100 cents once and queue a refund,
+while leaving the room with the other customer if they have since acquired it.
+The injected defect doubles the late capture after two retries and reassignment.
 
 ### Deterministic replay
 
-Run `python3 docs/examples/booking/run_sample.py`. The unextended depth-three
-check accepted the injected overcharge on all 2,379 traces. With the finite
-contract gate, the same implementation was rejected before ledger completion.
+All 2,379 traces through depth three passed on the faulty implementation. The
+finite contract gate caught the same fault before ledger completion.
 The eight-event regression reports 200 cents captured instead of 100 after a
 hold, payment, two retries, two ticks, another guest's hold and a late callback.
 The restored implementation completed with 3,429 traces, 1,009 obligations,
@@ -653,9 +655,8 @@ checked the invariant over 75 reachable model states. This replay compares
 checker outcomes with and without the longer obligations. It does not measure
 agent behavior without the skill or repeat unrelated historical scenarios.
 
-Run `python3 .agents/skills/goalrun/scripts/test_run_contract.py` for the
-three isolated named-run replays. Each checks that missing obligations,
-changed checker inputs and a history-dependent defect block completion, and
-that the corrected sample reaches DONE. The timeout regression starts a
+The accompanying named-run regressions exercise three isolated fixture projects.
+Each checks that missing obligations, changed checker inputs and a
+history-dependent defect block completion. The corrected fixture reaches DONE. The timeout regression starts a
 child holding the output pipes open and checks that it cannot perform its
 delayed side effect after the checker process group is stopped.

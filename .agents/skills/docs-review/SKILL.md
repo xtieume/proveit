@@ -374,5 +374,7 @@ then the code is the spec, and a mismatch is `Stale`, never a coverage verdict.
 For named goalrun work using a finite contract, preserve the spec version,
 approval source, assumptions, input domain, preconditions, postconditions,
 and state invariants before extracting REQ IDs. Ask the decision owner to
-resolve ambiguous rules, including failures and domain exclusions. Use the
-[stock example](../../../docs/examples/stock/README.md) for the checked format.
+resolve ambiguous rules, including failures and domain exclusions. Keep each
+rule traceable to the approved version or decision. Give each independently
+checkable clause its own ID, including invariants that hold across operations.
+Write active IDs to the named run's requirement list as in the normal workflow.

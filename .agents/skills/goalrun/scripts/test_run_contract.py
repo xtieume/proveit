@@ -12,7 +12,6 @@ import unittest
 from contract_coverage import run_checker
 
 SCRIPT = Path(__file__).with_name('goalrun.py')
-EXAMPLE = SCRIPT.parents[4] / 'docs/examples/stock'
 
 
 class ContractRunTests(unittest.TestCase):
@@ -52,24 +51,55 @@ class ContractRunTests(unittest.TestCase):
         adapter = root / '.testcases/adapter.py'
         adapter.parent.mkdir()
         adapter_path = str(adapter.relative_to(root))
-        source = (EXAMPLE / 'check_stock.py').read_text().replace('<= 2', f'<= {limit}')
+        source = f"""
+import json
+import sys
+
+
+def observe(trace):
+    held = 0
+    observations = []
+    for action in trace:
+        candidate = held + int(action)
+        accept = 0 <= candidate <= {limit}
+        if accept:
+            held = candidate
+        observations.append({{'next': str(held), 'accept': accept}})
+    return observations
+
+
+json.dump([observe(trace) for trace in json.load(sys.stdin)], sys.stdout)
+"""
         adapter.write_text(source)
-        contract = json.loads((EXAMPLE / 'stock.contract.json').read_text())
-        if name != 'stock':
-            contract['states'] = list(map(str, range(limit + 1)))
-            contract['invariant']['allowed_states'] = contract['states']
-            contract['actions'] = actions
-            contract['depth'] = 4
-            contract['precondition'] = f'Capacity {limit}.'
-            contract['invariant']['statement'] = f'Count between zero and {limit}.'
-            contract['transitions'] = {
-                state: {action: {'next': str(min(limit, max(0, target))) if 0 <= target <= limit else state,
-                                 'accept': 0 <= target <= limit}
-                        for action in actions for target in [int(state) + int(action)]}
-                for state in contract['states']
+        states = list(map(str, range(limit + 1)))
+        transitions = {
+            state: {
+                action: {'next': str(target) if 0 <= target <= limit else state,
+                         'accept': 0 <= target <= limit}
+                for action in actions
+                for target in [int(state) + int(action)]
             }
-            for obligation in contract['obligations']:
-                obligation['trace'] = [action[0] + '1' for action in obligation['trace']]
+            for state in states
+        }
+        witnesses = {
+            'partition': ('+1', '-1'), 'boundary': ('-1',),
+            'combination': ('+1', '+1'), 'transition': ('+1',),
+            'sequence': ('+1', '+1', '-1'), 'failure': ('-1', '-1'),
+        }
+        contract = {
+            'version': '1', 'source': 'fixture definition', 'approved_by': 'test fixture',
+            'assumptions': ['serial operations', 'fresh fixture per trace'],
+            'precondition': f'Capacity is {limit}.',
+            'postcondition': 'Reject out-of-capacity operations without changing quantity.',
+            'invariant': {'allowed_states': states, 'statement': 'Quantity stays within capacity.'},
+            'states': states, 'initial': '0', 'actions': actions, 'transitions': transitions,
+            'depth': 3 if name == 'stock' else 4,
+            'seed': 481, 'samples': 12, 'sample_depth': 8,
+            'obligations': [
+                {'id': kind, 'req': 'REQ-A', 'kind': kind, 'trace': trace}
+                for kind, trace in witnesses.items()
+            ],
+        }
         contract['checker'] = [sys.executable, adapter_path]
 
         def save():

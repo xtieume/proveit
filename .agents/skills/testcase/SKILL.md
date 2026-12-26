@@ -294,4 +294,6 @@ Map each mandatory obligation to a witness trace and derive expected
 observations from the approved model independently of the implementation.
 Use bounded exhaustive checks or seeded longer traces and preserve mismatches
 as regression cases. Report scope and counts alongside REQ coverage.
-See the [stock workflow](../../../docs/examples/stock/README.md).
+Record each witness as a stable ID, requirement ID, obligation kind and
+ordered sequence of valid action IDs. Count executions against the agreed
+scope and report omitted cases or unapproved assumptions before sign-off.
