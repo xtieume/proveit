@@ -285,3 +285,13 @@ system never produces: "one day before three years" is not an anniversary. Preco
 derived from the rules — dates and quantities alike — not chosen freely.
 
 **9 — Be adversarial.** "How could this fail even though the happy path works?" drives the second pass.
+
+## Coverage obligations for finite contracts
+
+Before generating cases, review the approved input partitions, boundaries,
+combinations, reachable state/action pairs, sequences and failure modes.
+Map each mandatory obligation to a witness trace and derive expected
+observations from the approved model independently of the implementation.
+Use bounded exhaustive checks or seeded longer traces and preserve mismatches
+as regression cases. Report scope and counts alongside REQ coverage.
+See the [stock workflow](../../../docs/examples/stock/README.md).

@@ -374,3 +374,12 @@ no table above it · "effectively done" · a check run by hand · editing a row'
 | "That red was just the other build racing it" | Maybe. A re-run with `--only` says so; your explanation does not. |
 | "Four rows, I'll write the breaks myself" | A reviewer steered one run into a break that mirrored its check. Only the sweep caught it. Hand `what` to someone who has not seen `check`. |
 | "The requirement changed, so I'll fix the row" | Backwards through the pipeline — spec, `docs-review`, `reqs.txt`, then the row. An edit starting in the ledger has no author but you. |
+
+## Finite contract gate
+
+With a named run initialized from a `.contract.json` spec, ledger lint
+checks the declared model, witnesses and pinned adapter. Whole-run
+verification also executes the adapter and blocks DONE on a mismatch.
+Use normal ledger mutation checks alongside this gate. See the
+[stock example](../../../docs/examples/stock/README.md) for evidence levels
+and limits. Plain specs retain the existing ledger workflow.

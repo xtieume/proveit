@@ -21,6 +21,7 @@ import tempfile
 import time
 import uuid
 
+import contract_coverage
 from run_store import RunError, Store
 import report
 
@@ -446,6 +447,7 @@ def fingerprint(store, view, engine):
     # Synthetic metadata and workspace paths have separate collision-free namespaces.
     runtime = {'environment': runtime_mark(store, view, engine)}
     for label, path in (('engine', engine.__file__), ('cli', __file__),
+                        ('coverage', contract_coverage.__file__),
                         ('store', sys.modules[Store.__module__].__file__)):
         runtime[label] = engine._mark(path)
     metadata = {'workspace-mode': os.stat(store.root).st_mode & 0o7777}
@@ -875,6 +877,20 @@ def named_engine(engine, args):
             code = 2
             with redirect_stdout(Tee(sys.stdout, log)), redirect_stderr(Tee(sys.stderr, log)):
                 try:
+                    if args.lint_ledger or args.verify == '':
+                        spec = view['manifest']['spec']
+                        if spec and spec.endswith('.contract.json'):
+                            try:
+                                requirements = engine.read_requirements(
+                                    os.path.join(engine.GOAL_DIR, 'reqs.txt'))
+                                contract_coverage.verify(Path(store.root), spec, lint=args.lint_ledger,
+                                                         requirements=requirements)
+                            except (OSError, ValueError, KeyError, TypeError, engine.Misuse) as exc:
+                                session.record_check('contract coverage', 1, str(exc),
+                                                     isinstance(exc, TimeoutError), phase='coverage')
+                                print(f'NOT DONE — contract coverage: {exc}')
+                                code = 1
+                                return code
                     if args.verify == '':
                         rows = engine.load(engine.LEDGER)
                         reqs = engine.read_requirements(os.path.join(engine.GOAL_DIR, 'reqs.txt'))
