@@ -14,6 +14,8 @@ jobs:
         run: python3 .agents/skills/goalrun/scripts/test_goalrun.py
       - name: Persistent run lifecycle and storage regressions
         run: python3 -m unittest discover -s .agents/skills/goalrun/scripts -p 'test_run*.py'
+      - name: Last-room booking sample
+        run: python3 docs/examples/booking/run_sample.py
       - name: Report and testcase linters
         run: |
           python3 .agents/skills/docs-review/scripts/check_report.py --selfcheck
