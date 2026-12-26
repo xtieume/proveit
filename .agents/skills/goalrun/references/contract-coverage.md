@@ -1,6 +1,6 @@
 # Finite contract coverage
 
-Initialize a named run with `--spec path/to/name.contract.json`. Ask the
+An explicit contract can still use `--spec path/to/name.contract.json`. Ask the
 decision owner to settle ambiguous rules, model assumptions, and required
 coverage before collecting test evidence. An explicit contract is opt-in.
 Existing runs with plain specs use the ordinary ledger workflow.
@@ -9,7 +9,7 @@ Existing runs with plain specs use the ordinary ledger workflow.
 
 | Field | Meaning |
 | --- | --- |
-| `version`, `source`, `approved_by` | Version and source of the requirements, plus the recorded human decision or approval reference |
+| `version`, `source`, `approved_by` | Version and source of the requirements, plus the recorded human decision or approval reference. Use `decision_basis` instead of `approved_by` when the source itself states the rule and no approval was recorded |
 | `assumptions`, `precondition`, `postcondition` | Operating scope, input conditions and guarantees, including rejection behavior |
 | `states`, `initial`, `actions` | Arrays of unique state and action IDs, plus the initial state ID |
 | `transitions` | An object keyed by state ID, then action ID. Every cell has a `next` state ID and boolean `accept`. For a rejected no-op, `next` equals the current state |
@@ -51,3 +51,38 @@ mutation or falls outside the declared traces calls for a new witness.
   The checker computes reachable-state closure and tests membership in the
   invariant set. This covers arbitrary-length paths of that model. It
   establishes no implementation equivalence outside the adapter comparisons.
+
+## Attach a generated plan
+
+The controller starts planning with the ordinary original spec and sets a
+pending plan before writing cases:
+
+```sh
+printf '%s\n' '{"requirements":{}}' |
+  python3 "$GOALRUN" coverage-plan "$RUN" --token "$TOKEN"
+```
+
+During generation, keep edited or retrieved source snapshots stable. Create
+an internal plan with a `requirements` map keyed by REQ ID. Every entry has
+a `mode` of `model`, `ledger`, or `blocked`, and a nonempty `reason`.
+Model entries require a generated `contract` object at the plan root.
+Its obligations must cover exactly those REQs. Ledger entries still need
+normal cases and ledger rows. Blocked entries stop lint and completion.
+An all-ledger plan has no contract.
+
+Send the generated plan to `coverage-plan` on stdin. The script records
+it in the owned checkpoint and binds it to the current spec fingerprint.
+Use the existing lint and verify commands afterwards. The agent authors
+the model and adapter from source requirements and real application entry
+points. The script validates witnesses, executes the adapter, compares
+observations and fingerprints all declared checker files. Resume reads
+the saved plan. Do not resubmit it after source edits until you have
+reviewed the revised requirements and regenerated affected witnesses.
+
+Publish the ledger with `python3 "$GOALRUN" write-ledger "$RUN" --token
+"$TOKEN"`. Send a JSON array on stdin. Each object contains `req`, `what`,
+`check` and `break`, plus optional `deliverable` (defaults to `-`). The
+command checks the rows against the active requirement list and only
+replaces the previous ledger if lint accepts the draft. For manual signatures
+or witnessed waivers, use the existing ledger workflow. Run lint and
+whole-run verify after publication.

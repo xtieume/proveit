@@ -40,13 +40,17 @@ class ContractRunTests(unittest.TestCase):
                 self.exercise(Path(tmp), name, actions, limit)
 
     def exercise(self, root, name, actions, limit):
-        def cli(*args, code=0):
+        def cli(*args, code=0, stdin=None):
             result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=root,
-                                    capture_output=True, text=True, timeout=20)
+                                    capture_output=True, text=True, timeout=20, input=stdin)
             self.assertEqual(result.returncode, code, result.stdout + result.stderr)
             return result.stdout + result.stderr
 
-        spec = root / f'{name}.contract.json'
+        generated = name != 'stock'
+        spec = root / (f'{name}.md' if generated else f'{name}.contract.json')
+        spec_source = f'# {name}\nOperations must keep held capacity within 0 and {limit}.\n'
+        if generated:
+            spec.write_text(spec_source)
         # This path is outside the workspace fingerprint's normal source walk.
         adapter = root / '.testcases/adapter.py'
         adapter.parent.mkdir()
@@ -104,9 +108,18 @@ json.dump([observe(trace) for trace in json.load(sys.stdin)], sys.stdout)
 
         def save():
             contract['checker_sha256'] = {adapter_path: hashlib.sha256(adapter.read_bytes()).hexdigest()}
-            spec.write_text(json.dumps(contract))
+            if generated:
+                plan = {'requirements': {
+                    'REQ-A': {'mode': 'model', 'reason': 'Finite capacity'},
+                    'REQ-B': {'mode': 'ledger', 'reason': 'Text output is checked separately'},
+                },
+                        'contract': contract}
+                cli('coverage-plan', name, '--token', token, stdin=json.dumps(plan))
+            else:
+                spec.write_text(json.dumps(contract))
 
-        save()
+        if not generated:
+            save()
         (root / 'feature.txt').write_text('old\n')
         cli('init', name, '--goal', name, '--spec', spec.name)
         token = json.loads(cli('resume', name, '--owner', 'sample'))['token']
@@ -116,6 +129,16 @@ json.dump([observe(trace) for trace in json.load(sys.stdin)], sys.stdout)
             'REQ-A\tFeature ships\tpython3 -c "assert open(\'feature.txt\').read().strip() == \'old\'"'
             '\t-\tfeature.txt :: old :: broken\n')
         args = ('--run', name, '--token', token)
+        if generated:
+            (root / 'label.txt').write_text('label')
+            with (run / 'reqs.txt').open('a') as reqs:
+                reqs.write('REQ-B\n')
+            with (run / 'ledger.tsv').open('a') as ledger:
+                ledger.write("REQ-B\tOutput label\tpython3 -c \"assert open('label.txt').read() == 'label'\""
+                             "\t-\tlabel.txt :: label :: broken\n")
+            cli('coverage-plan', name, '--token', token, stdin='{"requirements": {}}')
+            self.assertIn('classify every', cli(*args, '--verify', code=1))
+        save()
 
         missing = contract['obligations'].pop()
         save()
@@ -129,6 +152,16 @@ json.dump([observe(trace) for trace in json.load(sys.stdin)], sys.stdout)
         self.assertIn('DONE', result)
         if name == 'stock':
             self.assertIn('EXHAUSTIVE 84', result)
+        if generated:
+            spec.write_text(spec_source + 'Clarification.\n')
+            self.assertTrue(json.loads(cli('inspect', name))['proof_stale'])
+            self.assertIn('source spec changed', cli(*args, '--verify', code=1))
+            cli('release', name, '--token', token, '--note', 'Reclassify new version')
+            token = json.loads(cli('resume', name, '--owner', 'another-owner'))['token']
+            args = ('--run', name, '--token', token)
+            cli('coverage-plan', name, '--token', token, stdin='{"requirements": {}}')
+            save()
+            self.assertIn('DONE', cli(*args, '--verify'))
 
         broken = source.replace('held = candidate', 'held = candidate if len(observations) < 2 else held')
         adapter.write_text(broken)

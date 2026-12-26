@@ -25,7 +25,7 @@ import contract_coverage
 from run_store import RunError, Store
 import report
 
-ACTIONS = ('init', 'list', 'inspect', 'resume', 'checkpoint', 'release', 'migrate', 'report', 'evidence')
+ACTIONS = ('init', 'list', 'inspect', 'resume', 'checkpoint', 'release', 'migrate', 'report', 'evidence', 'coverage-plan', 'write-ledger')
 
 
 def digest(data):
@@ -496,6 +496,16 @@ def fingerprint(store, view, engine):
                                              for key, path in pinned.items()}]
                 except (OSError, ValueError, KeyError, TypeError):
                     spec_mark = [spec_mark, 'invalid checker declaration']
+    if 'coverage_plan' in view['checkpoint']:
+        plan = view['checkpoint']['coverage_plan']
+        inputs['coverage_plan'] = plan
+        try:
+            pinned = contract_coverage.checker_paths(
+                Path(store.root), (plan.get('contract') or {}).get('checker_sha256', {}))
+            inputs['coverage_checkers'] = {key: input_mark(str(path), engine)
+                                           for key, path in pinned.items()}
+        except (OSError, ValueError, TypeError):
+            inputs['coverage_checkers'] = 'invalid checker declaration'
     return {group: digest(json.dumps(value, sort_keys=True).encode()) for group, value in (
         ('runtime', runtime), ('source', {'metadata': metadata, 'workspace': files}),
         ('run-inputs', inputs), ('spec', [spec, spec_mark]))}
@@ -855,6 +865,30 @@ def require_baseline(view, engine):
         raise RunError('run baseline missing or invalid; restore the original baseline, never retake it')
 
 
+def validate_coverage_plan(plan, requirements):
+    if not isinstance(plan, dict) or not isinstance(plan.get('requirements'), dict):
+        raise ValueError('coverage plan must enumerate requirements')
+    decisions = plan['requirements']
+    if set(decisions) != set(requirements):
+        raise ValueError('coverage plan must classify every current REQ')
+    modeled = set()
+    for requirement, decision in decisions.items():
+        if not isinstance(decision, dict) or not isinstance(decision.get('reason'), str) or not decision['reason'].strip():
+            raise ValueError(f'{requirement}: coverage classification needs a reason')
+        mode = decision.get('mode')
+        if mode == 'blocked':
+            raise ValueError(f'{requirement}: unresolved coverage: {decision["reason"]}')
+        if mode == 'model':
+            modeled.add(requirement)
+        elif mode != 'ledger':
+            raise ValueError(f'{requirement}: invalid coverage classification')
+    contract = plan.get('contract')
+    measured = {item['req'] for item in contract['obligations']} if contract else set()
+    if measured != modeled:
+        raise ValueError('generated contract must cover exactly the modeled REQs')
+    return contract
+
+
 def named_engine(engine, args):
     store = Store()
     if not args.run:
@@ -889,12 +923,22 @@ def named_engine(engine, args):
                 try:
                     if args.lint_ledger or args.verify == '':
                         spec = view['manifest']['spec']
-                        if spec and spec.endswith('.contract.json'):
+                        plan = view['checkpoint'].get('coverage_plan')
+                        if plan is not None or (spec and spec.endswith('.contract.json')):
                             try:
                                 requirements = engine.read_requirements(
                                     os.path.join(engine.GOAL_DIR, 'reqs.txt'))
-                                contract_coverage.verify(Path(store.root), spec, lint=args.lint_ledger,
-                                                         requirements=requirements)
+                                target = spec
+                                if plan is not None:
+                                    if plan.get('spec_digest') != session.before['spec']:
+                                        raise ValueError('source spec changed; regenerate the coverage plan')
+                                    target = validate_coverage_plan(plan, requirements)
+                                    for requirement, decision in sorted(plan['requirements'].items()):
+                                        if decision['mode'] == 'ledger':
+                                            print(f'Coverage {requirement}: ledger — {decision["reason"]}')
+                                if target:
+                                    contract_coverage.verify(Path(store.root), target, lint=args.lint_ledger,
+                                                             requirements=requirements)
                             except (OSError, ValueError, KeyError, TypeError, engine.Misuse) as exc:
                                 session.record_check('contract coverage', 1, str(exc),
                                                      isinstance(exc, TimeoutError), phase='coverage')
@@ -950,6 +994,38 @@ def initialize_run(store, engine, args):
             shutil.copy2(cases, paths['testcases'])
 
     store.create(args.run_id, args.goal, args.spec, populate=populate)
+
+
+def write_ledger(store, view, engine, rows):
+    directory = view['paths']['goalrun_dir']
+    target = store._safe(os.path.join(directory, 'ledger.tsv'))
+    requirements = engine.read_requirements(store._safe(os.path.join(directory, 'reqs.txt')))
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise RunError('ledger input must be a JSON array of row objects')
+    fields = ('req', 'what', 'check', 'deliverable', 'break')
+    lines = []
+    for row in rows:
+        values = [row.get(field, '-' if field == 'deliverable' else '') for field in fields]
+        if any(not isinstance(value, str) or not value.strip() or any(c in value for c in '\t\r\n')
+               for value in values):
+            raise RunError('each row needs req, what, check and break as nonempty single-line fields')
+        lines.append('\t'.join(values))
+    staged = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory,
+                                         delete=False) as output:
+            staged = output.name
+            output.write('\n'.join(lines) + '\n')
+            output.flush()
+            os.fsync(output.fileno())
+        loaded = engine.load(staged)
+        problems = engine.lint(loaded, has_baseline=True, requirements=requirements)
+        if problems:
+            raise RunError('ledger draft rejected: ' + '; '.join(problems))
+        os.replace(staged, target)
+    finally:
+        if staged and os.path.exists(staged):
+            os.unlink(staged)
 
 
 def lifecycle(engine, argv):
@@ -1018,6 +1094,35 @@ def lifecycle(engine, argv):
             result = store.resume(a.run_id, a.owner, a.expected_generation)
         elif a.action == 'release':
             result = store.release(a.run_id, a.token, a.note)
+        elif a.action == 'write-ledger':
+            view = store.require(a.run_id, a.token)
+            try:
+                write_ledger(store, view, engine, json.load(sys.stdin))
+            except (ValueError, engine.Misuse) as exc:
+                raise RunError(str(exc)) from exc
+            result = view
+        elif a.action == 'coverage-plan':
+            view = store.require(a.run_id, a.token)
+            spec = view['manifest']['spec']
+            if not spec or spec.endswith('.contract.json') or not (Path(store.root) / spec).exists():
+                raise RunError('generated coverage requires an ordinary source spec')
+            try:
+                plan = json.load(sys.stdin)
+                if not isinstance(plan, dict) or not isinstance(plan.get('requirements'), dict):
+                    raise ValueError('coverage plan must enumerate requirements')
+            except ValueError as exc:
+                raise RunError(str(exc)) from exc
+            checkpoint = view['checkpoint']
+            prior = checkpoint.get('coverage_plan')
+            source_digest = fingerprint(store, view, engine)['spec']
+            if plan['requirements'] and (not prior or prior['spec_digest'] != source_digest):
+                raise RunError('source changed or planning has not started; start with a pending plan')
+            if not plan['requirements'] and plan.get('contract'):
+                raise RunError('a pending plan cannot include a contract')
+            plan['spec_digest'] = source_digest
+            checkpoint['coverage_plan'] = plan
+            checkpoint['generation'] += 1
+            result = store._save(view, checkpoint)
         else:
             result = store.checkpoint(a.run_id, a.token, a.phase, a.next_action, a.note, a.failure)
         result = evidence_view(store, result, engine)

@@ -375,12 +375,35 @@ no table above it · "effectively done" · a check run by hand · editing a row'
 | "Four rows, I'll write the breaks myself" | A reviewer steered one run into a break that mirrored its check. Only the sweep caught it. Hand `what` to someone who has not seen `check`. |
 | "The requirement changed, so I'll fix the row" | Backwards through the pipeline — spec, `docs-review`, `reqs.txt`, then the row. An edit starting in the ledger has no author but you. |
 
-## Finite contract gate
+## Coverage planning from an ordinary spec
 
-With a named run initialized from a `.contract.json` spec, ledger lint
-checks the declared model, witnesses and pinned adapter. Whole-run
-verification also executes the adapter and blocks DONE on a mismatch.
-Use normal ledger mutation checks alongside this gate. The
-[finite contract reference](references/contract-coverage.md) defines the input
-format, adapter protocol and evidence levels. Plain specs retain the existing
-ledger workflow.
+During Plan, keep the original Markdown or imported Notion/Slack content as
+the named run's spec. For instructions given in chat, save the original text
+as a source snapshot before compiling requirements. Preserve source locators
+and decisions. Use the existing collection workflow when retrieval is needed.
+
+The controller owns this step. It invokes `coverage-plan` with an empty
+requirement map before classifying the work. After docs-review creates the
+REQ list, classify every REQ and have testcase propose its obligations and
+witnesses before writing the adapter. Supply the completed plan to the same
+entrypoint. The user supplies business decisions when the source genuinely
+leaves them open. The controller generates the plan and tests without asking
+the user to write files or enable a gate.
+
+Keep requirements that cannot be exercised by the finite model in the
+normal ledger with a reason. A modeled requirement whose adapter or model
+could not be built is blocked, not reclassified to make a check pass. Use
+the [finite contract reference](references/contract-coverage.md) for the
+internal plan, adapter protocol and evidence levels. Named lint and whole
+verify check the plan. A changed spec requires reassessment, and stale
+checker pins require independent review. Explicit contract specs and older
+runs without a generated plan retain their original entrypoints.
+
+After case lint passes, derive one ledger row per current REQ. Each row
+names a runnable assertion and a source change that makes that assertion
+fail for a business reason. For a model, use an assertion scoped to the
+requirement's traces and independent of the implementation. Name the file
+the row ships when it changes. Use the owned `write-ledger` entrypoint
+described in the finite contract reference to validate and publish the rows.
+Run ledger lint and whole-run verify, including mutations. A successful
+adapter replay is intermediate evidence until whole-run verify yields DONE.

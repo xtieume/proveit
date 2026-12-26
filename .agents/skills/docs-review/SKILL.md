@@ -378,3 +378,14 @@ resolve ambiguous rules, including failures and domain exclusions. Keep each
 rule traceable to the approved version or decision. Give each independently
 checkable clause its own ID, including invariants that hold across operations.
 Write active IDs to the named run's requirement list as in the normal workflow.
+
+For an ordinary goalrun spec, record which clauses admit a deterministic
+finite observation model and which should use ledger checks. Keep the reason
+with each REQ. Ask about behavior only when the source cannot settle it.
+For collected sources, retain block or message links and the captured version
+or timestamp. Distinguish an explicit source statement from a human sign-off.
+
+When inventory finds only the authoritative spec, record document comparison
+as not applicable. Finish extracting the requirement checklist and return
+its evidence and open decisions. A missing comparison target does not make
+requirement extraction incomplete.

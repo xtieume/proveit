@@ -82,9 +82,11 @@ def run_checker(checker, root, traces, timeout=120):
 
 
 def verify(root, spec, lint=False, requirements=None):
-    contract = json.loads((root / spec).read_text())
-    for field in ('version', 'source', 'approved_by', 'assumptions', 'precondition', 'postcondition'):
+    contract = spec if isinstance(spec, dict) else json.loads((root / spec).read_text())
+    for field in ('version', 'source', 'assumptions', 'precondition', 'postcondition'):
         require(contract[field], f'missing {field}')
+    require(contract.get('approved_by') or contract.get('decision_basis'),
+            'record approval or the explicit source behind the decision')
     reachable = model(contract)
     invariant = contract['invariant']
     require(invariant['statement'] and set(reachable) <= set(invariant['allowed_states']),

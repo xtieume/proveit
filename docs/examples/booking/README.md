@@ -14,8 +14,11 @@ a fake clock. [adapter.py](adapter.py) only translates implementation
 observations; it does not import the reference model.
 
 The script records requirement IDs and testcase rows, generates obligations
-and an approved example contract, then calls the real goalrun named-run
-`init`, `resume`, ledger lint and whole-run `--verify` entrypoints. The
+and an approved example contract. It initializes the named run from the
+ordinary `spec.md`, attaches the generated plan through `coverage-plan`,
+then calls ledger lint and whole-run `--verify`. This deterministic replay
+uses the checked-in example oracle and should not be counted as a blind
+measurement of agent-generated case quality. The
 seed, trace alphabet and witnesses are part of the contract. The two normal
 ledger mutations must fail their respective checks before DONE.
 
@@ -108,3 +111,32 @@ captured using Chrome 159.0.8154.113 in headless mode with Playwright 1.65.2,
 Node 22.14.0 and Python 3.13.6. The extended browser and PostgreSQL commands
 are local integration checks; the ordinary CI sample runs the dependency-free
 finite model.
+
+## Ordinary-spec coverage handoff
+
+Run `python3 docs/examples/booking/run_sample.py --report /tmp/booking-report.md`
+to replay case lint, ledger draft validation, ordinary-spec plan attachment,
+ledger lint, mutation checks and report export. The finite oracle in this
+replay is a known fixture. An independent blind exercise started from the
+original prose spec and application code, with that fixture withheld.
+
+The first frozen generation had 2,533 cases and 2,494 distinct sequences and
+expected observations, of which 310 came from exhaustive and seeded generation.
+The second had 2,535 cases, 2,496 distinct and 30 explicit history combinations
+separate from exhaustive and seeded generation. The sets shared 2,366 cases
+after vocabulary normalization. The second added 130 and dropped 128, with
+no dropped trace among the first plan's declared obligation witnesses.
+The first set missed the retry-and-late-capture mutant. The second set caught
+it in four traces when replayed against the Python implementation. Its
+eight-event witness is a prefix of a longer case that also tests duplicate
+delivery and refunds.
+
+The second blind PostgreSQL replay matched 343 cases strictly and 2,496 after
+mapping the expected canceled and expired labels to the database's closed
+phase. The 2,153 strict differences were 871 cancellation-only, 810
+expiry-only and 472 containing both. SQL acceptance, quantities and balances
+matched after normalization. The adapter reads the real phase and does not
+infer the cause of closure. Distinguishing those causes in exposed state
+remains unverified. Separate PostgreSQL controls still caught an order that
+closed one tick too soon and an order that stayed held after cancellation.
+These blind SQL results do not measure browser or transaction races.

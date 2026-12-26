@@ -660,3 +660,13 @@ Each checks that missing obligations, changed checker inputs and a
 history-dependent defect block completion. The corrected fixture reaches DONE. The timeout regression starts a
 child holding the output pipes open and checks that it cannot perform its
 delayed side effect after the checker process group is stopped.
+
+### Ordinary-spec handoff replay
+
+The named CLI regression also starts from Markdown, registers a pending
+coverage plan and attaches a generated model. A missing requirement decision
+stops verification. Editing the source makes prior proof stale. After a
+handoff, the next controller registers a revised plan and verifies again.
+The booking replay attaches its finite model to the original prose spec and
+catches the eight-event fault through the same whole-run entrypoint. This
+deterministic replay uses a fixed fixture and measures the runtime gate.

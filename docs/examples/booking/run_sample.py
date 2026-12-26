@@ -1,5 +1,6 @@
 """Run spec, model-based coverage, counterexample and goalrun mutation in a temp project."""
 
+import argparse
 import hashlib
 import itertools
 import json
@@ -21,14 +22,14 @@ MUTANT = ('            order.captured += 200 if self.retry_count[index] >= 2 '
           "and order.status == 'closed' and any(o.status == 'held' for o in self.orders) else 100")
 
 
-def run(root):
+def run(root, report_path=None):
     started = time.monotonic()
     for name in ('booking.py', 'adapter.py', 'spec.md'):
         shutil.copy2(HERE / name, root / name)
 
-    def cli(script, *args, code=0):
+    def cli(script, *args, code=0, stdin=None):
         result = subprocess.run([sys.executable, str(script), *args], cwd=root,
-                                capture_output=True, text=True, timeout=30)
+                                capture_output=True, text=True, timeout=30, input=stdin)
         if result.returncode != code:
             raise RuntimeError(result.stdout + result.stderr)
         return result.stdout
@@ -41,7 +42,9 @@ def run(root):
                             'kind': kind, 'trace': trace})
 
     obligation('partition', ('0:hold', '0:pay', '0:capture'))
-    obligation('boundary', ('0:hold', 'tick', '0:pay', 'tick', '0:capture'))
+    obligation('boundary', ('0:hold', 'tick', '0:pay', 'tick', '0:capture'), 'REQ-MONEY')
+    obligation('boundary', ('0:hold', 'tick', '0:pay', '0:capture'), 'REQ-MONEY')
+    obligation('failure', ('0:hold', 'tick', 'tick', '0:capture'), 'REQ-MONEY')
     obligation('combination', ('1:hold', '0:hold', '1:cancel', '0:hold'))
     obligation('failure', ('1:refund', '1:capture'))
     obligation('sequence', REGRESSION['trace'], 'REQ-MONEY')
@@ -70,8 +73,7 @@ def run(root):
         'obligations': obligations, 'checker': [sys.executable, 'adapter.py'],
         'checker_sha256': {'adapter.py': hashlib.sha256((root / 'adapter.py').read_bytes()).hexdigest()},
     }
-    spec = 'booking.contract.json'
-    (root / spec).write_text(json.dumps(contract))
+    spec = 'spec.md'
     implementation = root / 'booking.py'
     original = implementation.read_text()
     mutated = original.replace(ORIGINAL, MUTANT)
@@ -99,18 +101,50 @@ def run(root):
     run_dir = root / '.testcases/runs/booking'
     ledger = run_dir / 'goalrun'
     (ledger / 'reqs.txt').write_text('REQ-FLOW: Booking event lifecycle\nREQ-MONEY: Capture and refund once\n')
-    (run_dir / 'testcase/testcases.md').write_text(
-        '| ID | Req | Steps | Expected Result |\n| --- | --- | --- | --- |\n'
-        '| TC-FLOW-001 | REQ-FLOW | Compare finite reachable transitions | Each step matches spec |\n'
-        '| TC-MONEY-001 | REQ-MONEY | Replay late capture after two retries and reassignment | Capture 100 once |\n')
+    cases = run_dir / 'testcase/testcases.md'
+    cases.write_text(
+        '| ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | '
+        'Distinguishes from | Priority | Automatable | Evidence |\n'
+        '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
+        '| TC-FLOW-001 | REQ-FLOW | Negative | Last room | Fresh room | '
+        'A holds then B tries to hold | A succeeds and B is rejected | Double hold | P0 | Y | LOG |\n'
+        '| TC-MONEY-001 | REQ-MONEY | Boundary | Capture across expiry | Fresh room | '
+        'Hold, tick, pay; compare capture before and after the second tick | '
+        'Before expiry confirms; after expiry queues refund; both capture 100 once | '
+        'Off-by-one expiry | P0 | Y | LOG |\n'
+        '| TC-MONEY-002 | REQ-MONEY | Negative | Expired without intent | Fresh room | '
+        'Hold, tick twice without pay, then capture | Rejected; zero captured or refunded | '
+        'Any expired order captures | P0 | Y | LOG |\n'
+        '| TC-MONEY-003 | REQ-MONEY | State | Retry then late capture | Fresh room | '
+        'Hold, pay, retry twice, tick twice, B holds, A captures | '
+        'A captures 100 and queues refund; B retains hold | History-dependent overcharge | P0 | Y | LOG |\n')
+    summarize = SCRIPTS.parents[1] / 'testcase/scripts/summarize.py'
+    cli(summarize, str(cases), '--requirements', str(ledger / 'reqs.txt'))
     checker = SCRIPTS / 'contract_coverage.py'
-    command = shlex.join([sys.executable, str(checker), spec])
+    # The agent-authored model is attached to the original spec. Keep a
+    # separate checker input for the targeted REQ-MONEY mutation.
+    checker_spec = 'money-check.contract.json'
+    (root / checker_spec).write_text(json.dumps(contract))
+    command = shlex.join([sys.executable, str(checker), checker_spec])
     # The normal ledger checks are independent rows with distinct assertions.
     flow = f'{sys.executable} -c "from booking import Booking; b=Booking(); assert b.event(\'0:hold\')"'
-    (ledger / 'ledger.tsv').write_text(
-        f'REQ-FLOW\tBooking event lifecycle\t{flow}\t-\tbooking.py :: order.status = \'held\' :: return False\n'
-        f'REQ-MONEY\tCapture and refund once\t{command}\t-\tbooking.py :: {ORIGINAL.strip()} :: {MUTANT.strip()}\n')
+    rows = [
+        {'req': 'REQ-FLOW', 'what': 'Booking event lifecycle', 'check': flow,
+         'break': "booking.py :: order.status = 'held' :: return False"},
+        {'req': 'REQ-MONEY', 'what': 'Capture and refund once', 'check': command,
+         'break': f'booking.py :: {ORIGINAL.strip()} :: {MUTANT.strip()}'},
+    ]
+    invalid = cli(goalrun, 'write-ledger', 'booking', '--token', token,
+                  stdin=json.dumps(rows[:1]), code=2)
+    assert not (ledger / 'ledger.tsv').exists(), invalid
+    cli(goalrun, 'write-ledger', 'booking', '--token', token, stdin=json.dumps(rows))
     args = ('--run', 'booking', '--token', token)
+    cli(goalrun, 'coverage-plan', 'booking', '--token', token, stdin='{"requirements": {}}')
+    plan = {'contract': contract, 'requirements': {
+        'REQ-FLOW': {'mode': 'model', 'reason': 'Finite booking lifecycle'},
+        'REQ-MONEY': {'mode': 'model', 'reason': 'Bounded observable money state'},
+    }}
+    cli(goalrun, 'coverage-plan', 'booking', '--token', token, stdin=json.dumps(plan))
     cli(goalrun, *args, '--lint-ledger')
     found = cli(goalrun, *args, '--verify', code=1)
     assert 'counterexample seed=401' in found, found
@@ -122,9 +156,16 @@ def run(root):
     verified = cli(goalrun, *args, '--verify')
     assert any(line.startswith('DONE') for line in verified.splitlines()), verified
     print(verified.strip())
+    report = cli(goalrun, 'report', 'booking', '--format', 'md', '--out', '-')
+    assert 'REQ-FLOW' in report and 'REQ-MONEY' in report, report
+    if report_path:
+        report_path.write_text(report)
     print(f'Sample completed in {time.monotonic() - started:.2f} seconds.')
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--report', type=Path, help='save the generated Markdown report')
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='booking-coverage-') as directory:
-        run(Path(directory))
+        run(Path(directory), args.report)

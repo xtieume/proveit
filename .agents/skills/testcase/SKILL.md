@@ -297,3 +297,28 @@ as regression cases. Report scope and counts alongside REQ coverage.
 Record each witness as a stable ID, requirement ID, obligation kind and
 ordered sequence of valid action IDs. Count executions against the agreed
 scope and report omitted cases or unapproved assumptions before sign-off.
+
+For ordinary goalrun specs, draft the finite obligations from the
+classified REQs before building tests. Inspect real application entry points
+to write an observation-only adapter. It must never return expected results
+from the model. Review long histories separately from transition coverage:
+identify state-changing prefixes, replays, late events, and boundary/failure
+interactions. Add selected higher-order sequences when the source supports
+them. Keep nonmodeled checks in the ledger and name any missing evidence.
+
+Shortest paths to observable states collapse histories that can expose
+different implementation defects. For each repeatable or idempotent action,
+compare zero, one and two accepted repetitions before the next affected
+operation. Cross those histories with each relevant context change before
+that operation, such as expiry, cancellation, or another actor taking the
+released resource. Check that each repetition was actually accepted.
+Save these witnesses explicitly, independent of seeded sampling, and
+recompute expected observations from the written rules. Record excluded
+combinations and deduplicate by input sequence and expected observations.
+
+When lint reports missing risk coverage, add a witness that exercises an
+actual limit, rejection or failure for that REQ. Keep the before/after
+context and expected affected and unaffected state explicit. For behavior
+triggered by a prerequisite becoming true, test immediately before and
+after that change, and include an already-consumed or ineligible event
+when the source defines it. Relabeling a happy path does not close the gap.
