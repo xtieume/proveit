@@ -1,0 +1,370 @@
+"""Prepare a Goalrun command map. Discovery never executes project code."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+TEMPLATE = """---
+id: F-0000
+title: "Feature"
+revision: 1
+issue: null
+allowed_paths: []
+required_checks: []
+risk: low
+---
+
+## Overview
+
+## Requirements
+
+| REQ | Requirement | Dimension | Source | Quote |
+| --- | --- | --- | --- | --- |
+| REQ-0000-01 | | | | |
+
+## Test cases
+
+| ID | REQ | Type | Case | Preconditions | Steps | Expected | Distinguishes | Priority | Automation | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+## Case review
+
+## Out of scope
+"""
+SKIP = {"node_modules", "dist", "build", "vendor", "venv", "bin", "obj", "__pycache__", "target"}
+LOCKS = {"package-lock.json": "npm", "yarn.lock": "yarn", "pnpm-lock.yaml": "pnpm",
+         "bun.lock": "bun", "bun.lockb": "bun"}
+FILES = {"go.mod", "go.sum", "pyproject.toml", "requirements.txt", "uv.lock", "poetry.lock",
+         "pubspec.yaml", "pubspec.lock", "package.json", "global.json", *LOCKS}
+FEATURE = re.compile(r"F-[0-9]{4}")
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def encode(value):
+    return (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
+
+
+def local(root, name):
+    path = Path(name)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"expected a project-relative path: {name}")
+    cursor = root
+    for part in path.parts:
+        cursor /= part
+        if cursor.is_symlink():
+            raise ValueError(f"refusing symlink: {cursor}")
+    return cursor
+
+
+def node_tools(folder, root, package):
+    current = folder
+    while True:
+        managers = {value for key, value in LOCKS.items() if (current / key).is_file()}
+        manifest = current / "package.json"
+        if manifest.is_file() and not manifest.is_symlink():
+            declared = json.loads(manifest.read_bytes()).get("packageManager", "").split("@")[0]
+            if declared:
+                managers.add(declared)
+        if managers or current == root:
+            break
+        current = current.parent
+    if len(managers) > 1 or managers - set(LOCKS.values()):
+        return [], "resolve-package-manager"
+    tool = next(iter(managers), "npm")
+    deps = set(package.get("devDependencies", {})) | set(package.get("dependencies", {}))
+    commands = []
+    if "test" in package.get("scripts", {}):
+        commands.append([tool, "run", "test"])
+    prefix = {"npm": ["npm", "exec", "--offline", "--"], "pnpm": ["pnpm", "exec"],
+              "yarn": ["yarn", "exec"], "bun": ["bun", "run"]}[tool]
+    if "vitest" in deps:
+        commands.append(prefix + ["vitest", "run"])
+    if "@playwright/test" in deps:
+        commands.append(prefix + ["playwright", "test"])
+    return commands, "candidate" if commands else "missing-runner"
+
+
+def fail_walk(error):
+    raise error
+
+
+def discover(root):
+    inputs, runners, modules = {}, [], []
+    source = local(root, ".harness/profile.json")
+    if source.is_file():
+        raw = source.read_bytes()
+        inputs[".harness/profile.json"] = digest(raw)
+        profile = json.loads(raw)
+        groups = [("checks", profile.get("checks", {})),
+                  ("verification.runners", profile.get("verification", {}).get("runners", {}))]
+        for group, entries in groups:
+            for key, entry in sorted(entries.items()):
+                folder = local(root, entry.get("cwd", "."))
+                state = "candidate" if folder.is_dir() else "missing-directory"
+                runners.append({"ref": group + "." + key, "cwd": str(folder.relative_to(root)),
+                                "status": state})
+    for base, dirs, names in os.walk(root, onerror=fail_walk):
+        folder = Path(base)
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP
+                         and not (folder / d).is_symlink())
+        cwd = str(folder.relative_to(root))
+        refs = [item["ref"] for item in runners if item["cwd"] == cwd]
+        for name in sorted(names):
+            if name not in FILES and not name.endswith(".csproj"):
+                continue
+            path = local(root, folder.relative_to(root) / name)
+            if not path.is_file():
+                raise ValueError(f"expected file: {path}")
+            raw = path.read_bytes()
+            inputs[str(path.relative_to(root))] = digest(raw)
+            status = "candidate"
+            if name == "package.json":
+                package = json.loads(raw)
+                lang = "typescript" if "typescript" in (package.get("devDependencies") or {}) else "javascript"
+                commands, status = node_tools(folder, root, package)
+            elif name == "go.mod":
+                lang, commands = "go", [["go", "test", "-count=1", "./..."]]
+            elif name == "pubspec.yaml":
+                lang = "dart"
+                commands = [["flutter" if b"sdk: flutter" in raw else "dart", "test"]]
+            elif name.endswith(".csproj"):
+                lang, commands = "dotnet", [["dotnet", "test", name]]
+            elif name == "pyproject.toml" or (name == "requirements.txt" and "pyproject.toml" not in names):
+                lang, commands = "python", [["python3", "-m", "pytest"]]
+            else:
+                continue
+            modules.append({"cwd": cwd, "language": lang, "manifest": name,
+                            "profile_refs": refs, "fallback_argv": commands, "status": status})
+    return {"schema": 1, "inputs": inputs, "modules": modules, "runners": runners}
+
+
+def feature_ids(specs):
+    ids = set()
+    if specs.exists():
+        for entry in specs.iterdir():
+            key = entry.name.removesuffix(".md")
+            if not FEATURE.fullmatch(key):
+                continue
+            if key in ids:
+                raise ValueError(f"duplicate flat/folder feature: {key}")
+            ids.add(key)
+    return ids
+
+
+def new_spec(specs, ids, args, template):
+    title = (args.title or "").strip()
+    if not title or len(title.splitlines()) > 1:
+        raise ValueError("feature requires a one-line --title")
+    number = max((int(key[2:]) for key in ids), default=0) + 1
+    key = args.id or f"F-{number:04d}"
+    if not FEATURE.fullmatch(key) or key == "F-0000" or key in ids:
+        raise ValueError(f"invalid or occupied feature ID: {key}")
+    if not re.search(r"^id: F-0000$", template, re.M) or not re.search(r"^title: .*", template, re.M):
+        raise ValueError("adapt the existing template manually (expected id: F-0000 and title)")
+    text = template.replace("F-0000", key).replace("REQ-0000-", "REQ-" + key[2:] + "-")
+    text = re.sub(r"^title: .*", lambda _: "title: " + json.dumps(title, ensure_ascii=False),
+                  text, count=1, flags=re.M)
+    return specs / key / "spec.md", text.encode()
+
+
+def index_features(root, specs, ids, previous, changes):
+    result = {}
+    for key in sorted(ids):
+        folder = local(root, specs.relative_to(root) / key / "spec.md")
+        flat = local(root, specs.relative_to(root) / (key + ".md"))
+        if flat.is_file():
+            continue  # Existing flat specs remain governed by the project.
+        raw = changes[folder] if folder in changes else folder.read_bytes()
+        text = raw.decode("utf8")
+        front, sep, body = text.partition("\n---\n")
+        rev = re.search(r"^revision: ([1-9][0-9]*)$", front, re.M)
+        if not sep or not rev or f"id: {key}" not in front.splitlines():
+            raise ValueError(f"{key}: invalid spec ID or revision")
+        reqs = re.findall(r"^\|\s*(REQ-[0-9]+-[0-9]+)\s*\|", body.split("## Test cases")[0], re.M)
+        if len(set(reqs)) != len(reqs) or any(not req.startswith("REQ-" + key[2:] + "-") for req in reqs):
+            raise ValueError(f"{key}: duplicate or mismatched requirements")
+        item = {"revision": int(rev[1]), "spec": digest(raw), "requirements": reqs}
+        before = previous.get(key)
+        if before and item != before and item["revision"] <= before["revision"]:
+            raise ValueError(f"{key}: increment revision before syncing changed spec")
+        result[key] = item
+    missing = sorted(previous.keys() - result.keys())
+    if missing:
+        raise ValueError(f"feature removal needs explicit reconciliation: {missing}")
+    return result
+
+
+def publish(path, raw):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write(raw)
+            handle.close()
+            temp.chmod(0o755 if path.name in ("harness", "pre-push") else 0o644)
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def detect(root):
+    hosts = set()
+    if (root / ".git").exists():
+        git = subprocess.run(["git", "-C", str(root), "config", "--local", "--get-regexp",
+                              r"^remote\..*\.url$"], capture_output=True, text=True)
+        for line in git.stdout.splitlines():
+            host = re.search(r"(?:@|://)([^:/\s]+)", line)
+            if host:
+                hosts.update(h for h in ("github", "gitlab") if h in host[1].lower().split("."))
+    if not hosts:
+        if (root / ".github").exists():
+            hosts.add("github")
+        if (root / ".gitlab-ci.yml").exists() or (root / ".gitlab").exists():
+            hosts.add("gitlab")
+    return "both" if len(hosts) == 2 else next(iter(hosts), "github")
+
+
+def install(root, args, old, changes):
+    platform = args.platform or old.get("platform") or detect(root)
+    managed = dict(old.get("managed", {}))
+    if old.get("platform") and platform not in (old["platform"], "both"):
+        raise ValueError("use --platform both to add a second provider without deleting existing automation")
+    source = Path(__file__).resolve()
+    assets = source.parents[1] / "assets"
+    bundled = source == root / ".harness/tools/harness.py"
+    if bundled and (not managed or platform != old.get("platform")):
+        raise ValueError("run init from the installed skill to install platform assets")
+    if not bundled:
+        base = assets / "proveit"
+        files = {name: base / name for name in (
+            "AGENTS.md", "scripts/harness", ".githooks/pre-push", ".harness/tools/LICENSE")}
+        files[".harness/tools/harness.py"] = source
+        files[".harness/tools/check.py"] = source.with_name("check.py")
+        if platform in ("github", "both"):
+            for name in (".github/ISSUE_TEMPLATE/feature.yml", ".github/PULL_REQUEST_TEMPLATE.md",
+                         ".github/workflows/harness.yml"):
+                files[name] = base / name
+        if platform in ("gitlab", "both"):
+            for name in (".gitlab/issue_templates/Feature.md", ".gitlab/merge_request_templates/Default.md",
+                         ".gitlab-ci.yml"):
+                files[name] = assets / "gitlab" / name
+            ci = local(root, ".gitlab-ci.yml")
+            if ci.exists() and ci.name not in managed and ci.read_bytes() != files[ci.name].read_bytes():
+                files[".gitlab/proveit.yml"] = files.pop(ci.name)
+        for name, src in files.items():
+            path = local(root, name)
+            raw = src.read_bytes()
+            current = path.read_bytes() if path.exists() else None
+            if current is not None and current != raw:
+                if name not in managed and not name.startswith(".harness/tools/"):
+                    if name in (".github/workflows/harness.yml", ".gitlab/proveit.yml"):
+                        raise ValueError("workflow name occupied; preserve it and reconcile before init")
+                    print("preserve project file", name)
+                    continue
+                if digest(current) != managed.get(name):
+                    raise ValueError(f"manual change: {name}; preserve and reconcile")
+            if current != raw:
+                changes[path] = raw
+            managed[name] = digest(raw)
+    for name, stamp in managed.items():
+        path = local(root, name)
+        if name in ("scripts/harness", ".githooks/pre-push") and path not in changes and not os.access(path, os.X_OK):
+            raise ValueError(f"restore executable permissions: {name}")
+        if path not in changes and (not path.is_file() or digest(path.read_bytes()) != stamp):
+            raise ValueError(f"managed file changed or missing: {name}")
+    if ".gitlab/proveit.yml" in managed:
+        ci = local(root, ".gitlab-ci.yml")
+        raw = ci.read_bytes() if ci.exists() else b""
+        # Only extend a single, unambiguous top-level block list. Never
+        # reinterpret flow-style YAML, aliases or a project's stage ordering.
+        block = re.findall(rb"(?m)^include:[ \t]*\n((?:  [^\n]*\n?)+)", raw)
+        target = b'  - local: "/.gitlab/proveit.yml"\n'
+        linked = len(block) == 1 and any(
+            line.strip().replace(b'"', b'').replace(b"'", b"") in
+            (b"- local: /.gitlab/proveit.yml", b"- local: .gitlab/proveit.yml")
+            for line in block[0].splitlines() if line.startswith(b"  - "))
+        if not linked:
+            if (not bundled and len(block) == 1 and block[0].startswith(b"  - ")
+                    and b"proveit.yml" not in raw and b"stages:" not in raw):
+                start = raw.index(b"\n", re.search(rb"(?m)^include:", raw).start()) + 1
+                changes[ci] = raw[:start] + target + raw[start:]
+            else:
+                print('Add under include in .gitlab-ci.yml: - local: "/.gitlab/proveit.yml"')
+                if args.check:
+                    raise ValueError("GitLab include missing")
+    return {"platform": platform, "managed": managed}
+
+
+def reconcile(root, args):
+    dest = local(root, ".harness/goalrun.json")
+    specs = local(root, "docs/specs")
+    template = local(root, "docs/specs/_template.md")
+    ids = feature_ids(specs)
+    changes = {}
+    mapping = discover(root)
+    old = {}
+    if dest.exists():
+        old = json.loads(dest.read_bytes())
+        stamp = old.pop("generated_sha256", None)
+        if old.get("schema") != 1 or stamp != digest(encode(old)):
+            raise ValueError("manual changes or incompatible .harness/goalrun.json; preserve and reconcile")
+    mapping.update(install(root, args, old, changes))
+    if args.action == "feature":
+        path, raw = new_spec(specs, ids, args, template.read_text(encoding="utf8") if template.exists() else TEMPLATE)
+        changes[path] = raw
+        ids.add(path.parent.name)
+    mapping["features"] = index_features(root, specs, ids, old.get("features", {}), changes)
+    if old and mapping != old:
+        print("Verification inputs changed. Recheck affected requirements before whole-ledger verification.")
+    mapping["generated_sha256"] = digest(encode(mapping))
+    if not dest.exists() or dest.read_bytes() != encode(mapping):
+        changes[dest] = encode(mapping)
+    if not template.exists():
+        changes[template] = TEMPLATE.encode()
+    # Publish the index last so an interrupted update is detectable.
+    if dest in changes:
+        changes[dest] = changes.pop(dest)
+    for path, raw in changes.items():
+        print(("would write " if args.check else "write ") + str(path.relative_to(root)))
+        if not args.check:
+            publish(path, raw)
+    print(f"{len(mapping['modules'])} modules, {len(mapping['runners'])} profile references; no tests executed")
+    return int(args.check and bool(changes))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["init", "sync", "feature"])
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--check", action="store_true", help="read only, exit 1 if writes needed")
+    parser.add_argument("--platform", choices=("github", "gitlab", "both"))
+    parser.add_argument("--title")
+    parser.add_argument("--id")
+    args = parser.parse_args()
+    if args.action != "feature" and (args.title or args.id):
+        parser.error("--title and --id require feature")
+    try:
+        root = args.root.resolve(strict=True)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return reconcile(root, args)
+        finally:
+            os.close(fd)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        print(f"harness: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

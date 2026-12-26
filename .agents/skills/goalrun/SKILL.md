@@ -30,6 +30,7 @@ Read each one when the workflow calls for it, not upfront.
 | `references/run-context.md` | Before you create, resume, hand off or take over a run. A status question needs only `inspect` and the rule above. |
 | `references/ledger-design.md` | Writing or auditing ledger rows (step 4). |
 | `references/pressure-test.md` | `SKILL.md` changed materially and the pressure test must be re-run. |
+| `references/diagnosis.md` | Before expanding tests, or when the same blocker recurs. Run `python3 "$(dirname "$GOALRUN")/diagnose.py" "$RUN"` to compare evidence. Diagnosis cannot grant proof. |
 | `references/report.md` | The user asks for a report, for evidence (screenshots, videos, logs…), or for either in another language. |
 
 ## Setup
@@ -407,3 +408,21 @@ the row ships when it changes. Use the owned `write-ledger` entrypoint
 described in the finite contract reference to validate and publish the rows.
 Run ledger lint and whole-run verify, including mutations. A successful
 adapter replay is intermediate evidence until whole-run verify yields DONE.
+
+Keep ownership across the testcase handoff. A first table or early lint
+output is a draft checkpoint. Start independent reviewers through the
+host, wait for their findings and drive the review rounds to completion.
+After testcase completion lint succeeds, finish the coverage plan,
+publish the generated ledger, run ledger lint and whole-run verification,
+and export the report. Checkpoint and pause only for an unresolved source
+decision, unavailable required evidence or a host failure that prevents
+continuation. A report must reflect the measured verdict.
+
+If a source question blocks one REQ, classify that REQ as blocked and
+explain the exact decision needed. Carry on with independent requirements:
+generate and review cases, build real checks and run the affected-free
+ledger subset. Keep blocked REQs in the canonical list. Where an observation
+is independent of the disputed detail, test the shared guarantee and state
+the projection in its evidence. Do not report a full audit or full-run DONE
+until all required decisions and checks are resolved. Use the partial report
+to name verified behaviors and unresolved claims.

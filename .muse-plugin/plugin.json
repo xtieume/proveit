@@ -19,6 +19,10 @@
         "path": ".agents/skills/goalrun/SKILL.md"
       },
       {
+        "id": "goalrun-harness",
+        "path": ".agents/skills/goalrun-harness/SKILL.md"
+      },
+      {
         "id": "normalize",
         "path": ".agents/skills/normalize/SKILL.md"
       },

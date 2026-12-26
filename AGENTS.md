@@ -5,6 +5,7 @@
 proveit: agent skills for the requirement-to-ship pipeline, packaged for many agent hosts.
 Nothing is done until a check proves it. The plugin is `proveit`; `testcase` is one of its skills.
 
+- `goalrun-harness`: project setup, feature specs and provider lint
 - `testcase`: requirement → test cases → runnable tests
 - `goalrun`: build until a ledger of checks proves done (the engine the others call)
 - `docs-review`: audit docs against a spec

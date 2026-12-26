@@ -1,10 +1,12 @@
 CREATE TABLE room (id integer PRIMARY KEY, clock integer NOT NULL);
 INSERT INTO room VALUES (1, 0);
+CREATE SEQUENCE payment_intent_identity;
 CREATE TABLE orders (
     guest integer PRIMARY KEY CHECK (guest IN (0, 1)),
     phase text NOT NULL DEFAULT 'new',
     deadline integer NOT NULL DEFAULT 0,
     intent text NOT NULL DEFAULT 'none',
+    intent_identity bigint,
     captured integer NOT NULL DEFAULT 0,
     refunded integer NOT NULL DEFAULT 0,
     CHECK (refunded BETWEEN 0 AND captured AND captured BETWEEN 0 AND 100)
@@ -46,7 +48,8 @@ BEGIN
     ELSIF action = 'extend' AND target.phase = 'held' THEN
         UPDATE orders SET deadline = now_tick + 2 WHERE guest = who;
     ELSIF action = 'pay' AND target.phase = 'held' AND target.intent = 'none' THEN
-        UPDATE orders SET intent = 'pending' WHERE guest = who;
+        UPDATE orders SET intent = 'pending',
+            intent_identity = nextval('payment_intent_identity') WHERE guest = who;
     ELSIF action = 'retry' AND target.intent = 'pending' THEN
         NULL;
     ELSIF action = 'capture' AND target.intent = 'pending' THEN

@@ -26,7 +26,7 @@ function sql(input) {
     return execFileSync(program, args, { input, encoding: 'utf8', timeout: 10000 }).trim();
 }
 function reset() {
-    sql("TRUNCATE requests; UPDATE room SET clock=0; UPDATE orders SET phase='new',deadline=0,intent='none',captured=0,refunded=0;");
+    sql("TRUNCATE requests; UPDATE room SET clock=0; UPDATE orders SET phase='new',deadline=0,intent='none',intent_identity=NULL,captured=0,refunded=0;");
 }
 async function state(page, guest, phase, captured = 0, refunded = 0) {
     const response = await fetch(url + '/api/booking');

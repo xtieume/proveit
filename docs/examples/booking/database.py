@@ -48,7 +48,7 @@ class Database:
     def reset(self):
         self.sql("""TRUNCATE requests;
             UPDATE room SET clock = 0;
-            UPDATE orders SET phase='new', deadline=0, intent='none', captured=0, refunded=0;""")
+            UPDATE orders SET phase='new', deadline=0, intent='none', intent_identity=NULL, captured=0, refunded=0;""")
 
 
 def checked(code, stdout, stderr):

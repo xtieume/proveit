@@ -670,3 +670,34 @@ handoff, the next controller registers a revised plan and verifies again.
 The booking replay attaches its finite model to the original prose spec and
 catches the eight-event fault through the same whole-run entrypoint. This
 deterministic replay uses a fixed fixture and measures the runtime gate.
+
+### Review handoff pressure
+
+A blind draft produced one case per requirement and diagnostic lint
+reported risk coverage gaps. That draft was not reviewed or executable.
+The controller must dispatch two reviewers, merge their findings, rerun
+case lint and record rounds before proceeding to ledger and mutation.
+The regression checks and fixture replay test mechanical lint and ledger
+behavior. A fresh host exercise is needed to measure reviewer dispatch
+and continuation.
+
+### Rebuild timing and local ambiguity
+
+The fourth blind run dispatched eight reviewers but produced no testcase
+table. Docs lint flagged the second discovery-heavy round because the
+rebuild was recorded one round late. The workflow now checks the pending
+round before dispatch and preserves the original log if recovery is needed.
+Open questions should block only affected claims during drafting and
+execution. Whole-run completion still requires all in-scope claims.
+The fresh-run exercise measures whether the controller follows this handoff.
+
+### Diagnosis after a previously caught break escapes
+
+A green command with a changed case under the same ID cannot stand in for
+the earlier proof. Replay with `python3 -m unittest discover -s
+.agents/skills/goalrun/scripts -p test_run_diagnose.py`. The named run
+first detects a wrong amount, then misses it with a weakened check.
+Compare the recorded case columns and break fingerprints. Expect a lost
+witness, a targeted next action, and an unchanged checkpoint after diagnosis.
+A missing observation should be reported separately from identical readings.
+This deterministic regression exercises the tool, not a blind agent trial.

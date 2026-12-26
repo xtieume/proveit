@@ -128,8 +128,22 @@ No duplicate cases to inflate the count. One distinct behavior or risk per case.
 
 **The core purpose of this skill. Never skip it.**
 
-Spawn subagents (`Agent`/`Task`, `general-purpose`) and give each **only**: the requirement text, the test case table, the path to `references/coverage-map.md` (+ `i18n-jp.md` if used), and run ID, canonical
-workspace, schema version, selected paths and review role.
+Passing draft generation directly to the user stops this workflow early.
+Once pass 1 exists, the same controller starts round 1 in this turn. A
+diagnostic lint before review can expose gaps for the controller to investigate.
+Its nonzero exit is expected on drafts and does not stop reviewer dispatch.
+
+Discover the host's independent-agent interface, including delegated worker
+tools and host-provided review sessions. Start two read-only reviewers with
+the same frozen draft before waiting for either. Give each only the source
+requirements, draft case table, applicable coverage references, run ID,
+canonical workspace, schema version, selected paths and review role. Assign
+one Trace + Arithmetic and one Attack + Discrimination + Arithmetic. Do not
+ask the user to start reviewers while the host can dispatch them. Where a
+supervisor controls reviewer access, request two slots through the host and
+resume from the same frozen draft when they arrive. If the host cannot
+provide independent review, follow the inline fallback below and disclose
+the downgrade.
 
 **Not your pass-1 reasoning** — sharing your analysis makes the reviewer rubber-stamp your blind spots. It must rebuild the coverage map from the requirement and map the cases onto it.
 
@@ -182,6 +196,17 @@ table): do pass 2 inline, one lens at a time, re-deriving the coverage map from 
 before looking at your table. A killed reviewer is not an empty round.
 
 ### 5. Merge the findings
+
+Wait for both reviewer results before writing a verdict. Merge accepted
+findings into the live table and append the actual round result to
+`rounds.md`. A missing response cannot count as convergence. A changed
+draft returns to step 4. Before recording convergence, run diagnostic
+case lint on the candidate. If it still flags a REQ, inspect its steps
+and expected result. Correct an inaccurate category only when the case
+already exercises the claimed risk. Otherwise add a real risk witness
+and send the changed draft through review again. Keep the reviewed
+snapshot and run the required completion check in step 6.
+
 
 Append new cases to the same file, plus a section per case:
 
@@ -322,3 +347,26 @@ context and expected affected and unaffected state explicit. For behavior
 triggered by a prerequisite becoming true, test immediately before and
 after that change, and include an already-consumed or ineligible event
 when the source defines it. Relabeling a happy path does not close the gap.
+
+For finite coverage, report authored case rows, generated distinct traces,
+and executed traces separately. A table with one row per REQ establishes
+only traceability. Before calling the draft ready for review, include
+the model and witness manifest, or explicitly mark generation pending.
+A parameterized row can reference a reproducible manifest instead of
+printing thousands of similar rows. Review the boundary strata, sampled
+histories and concrete expected observations behind that row. Keep the
+budget, seed and deduplication rule with the manifest.
+
+### Identity and other relational guarantees
+
+For a requirement that an object is reused, compare observations before and
+after the action. Find an independent identity witness in the system, such
+as an existing object handle, audit event, provider reference or lifecycle
+record. A stable owner key, unchanged status or repeated request key does
+not establish that the object itself was reused. A useful mutation replaces
+the object while preserving the owner and status. Run it against the same
+assertion. Test equality of observed identity rather than a particular ID
+format unless the source requires one. If no available observation separates
+reuse from replacement, record the missing witness and keep the requirement
+open. When implementation changes are authorized, add the narrowest reliable
+observation and verify that it represents actual allocation.

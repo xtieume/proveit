@@ -3,7 +3,6 @@ name: Test
 on:
   pull_request:
   push:
-    branches: [main]
 
 jobs:
   test:
@@ -20,6 +19,13 @@ jobs:
         run: |
           python3 .agents/skills/docs-review/scripts/check_report.py --selfcheck
           python3 .agents/skills/testcase/scripts/summarize.py --selfcheck
+      - name: Harness lint and provider templates
+        run: |
+          python3 .agents/skills/goalrun-harness/scripts/test_harness.py
+          python3 tests/test_project_template.py
+          python3 tests/test_platforms.py
+          python3 tests/test_case_runner.py
+          python3 tests/test_harness_flow.py
       - name: Plugin packaging checks
         run: |
           python3 scripts/sync_plugins.py --check

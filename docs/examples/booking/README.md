@@ -140,3 +140,18 @@ infer the cause of closure. Distinguishing those causes in exposed state
 remains unverified. Separate PostgreSQL controls still caught an order that
 closed one tick too soon and an order that stayed held after cancellation.
 These blind SQL results do not measure browser or transaction races.
+
+### Payment intent identity
+
+The prose specifies reuse on retry without prescribing a physical identifier.
+The original PostgreSQL fixture stores the customer key and intent phase,
+which cannot distinguish replacement with the same phase under the same key.
+The instrumented fixture records an opaque allocation identity when pay
+creates the intent. Retry preserves that allocation. Identity is available
+through the SQL order row and the existing order snapshot. It is separate
+from delivery request IDs and does not imply a real payment provider.
+
+Run `python3 docs/examples/booking/run_intent_identity.py`. It compares fresh
+SQL observations after pay and two accepted retries, then repeats against
+a temporary SQL fixture that allocates a replacement on each retry while
+preserving customer, phase and acceptance.

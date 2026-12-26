@@ -1,0 +1,121 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+class HarnessTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.profile = self.root / ".harness/goalrun.json"
+        self.specs = self.root / "docs/specs"
+
+    def cli(self, *args, code=0):
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                                 *args, "--root", str(self.root)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def put(self, path, data=""):
+        dest = self.root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(data)
+        return dest
+
+    def test_empty_and_repeat(self):
+        self.cli("sync", "--check", code=1)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.cli("init")
+        before = self.profile.stat().st_mtime_ns
+        self.cli("sync")
+        self.cli("sync", "--check")
+        self.assertEqual(before, self.profile.stat().st_mtime_ns)
+        self.assertTrue((self.specs / "_template.md").exists())
+        self.assertFalse(list(self.specs.glob("F-*")))
+
+    def test_polyglot_and_drift(self):
+        for name in ["api/go.mod", "app/pubspec.yaml", "test/Tests.csproj", "core/pyproject.toml",
+                     "node_modules/ignore/go.mod"]:
+            self.put(name)
+        self.put("web/package.json", '{"devDependencies":{"vitest":"1","@playwright/test":"1"}}')
+        self.put("web/pnpm-lock.yaml")
+        self.cli("init")
+        data = self.profile.read_text()
+        for expected in ["go", "dart", "dotnet", "pytest", "pnpm", "vitest", "playwright"]:
+            self.assertIn(expected, data)
+        self.assertNotIn("ignore", data)
+        self.put("api/go.mod", "module x")
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        self.assertNotEqual(self.profile.read_text(), data)
+
+    def test_existing_profiles(self):
+        raw = json.dumps({"checks":{"api":{"cwd":"api","argv":["custom"]}},
+                          "verification":{"runners":{"xunit":{"cwd":"backend","argv":["dotnet"]}}}})
+        local = self.put(".harness/profile.json", raw)
+        self.put("api/go.mod")
+        self.cli("init")
+        data = self.profile.read_text()
+        self.assertIn("checks.api", data)
+        self.assertIn("verification.runners.xunit", data)
+        self.assertIn("missing-directory", data)
+        self.assertEqual(local.read_text(), raw)
+
+    def test_manual(self):
+        self.cli("init")
+        self.profile.write_text('{"edited":true}')
+        self.cli("sync", code=2)
+        self.assertEqual(self.profile.read_text(), '{"edited":true}')
+
+    def test_feature(self):
+        old = self.put("docs/specs/F-0001.md", "keep")
+        self.cli("feature", "--title", "A new room")
+        new = self.specs / "F-0002/spec.md"
+        for line in ["revision: 1", "REQ-0002-01", "A new room"]:
+            self.assertIn(line, new.read_text())
+        self.cli("feature", "--id", "F-0001", "--title", "A", code=2)
+        self.assertEqual(old.read_text(), "keep")
+        self.put("docs/specs/F-0002.md")
+        self.cli("sync", code=2)
+
+    def test_conflicting_locks_no_guess(self):
+        self.put("web/package-lock.json")
+        self.put("web/pnpm-lock.yaml")
+        self.put("web/package.json", '{"scripts":{"test":"exit 0"}}')
+        self.cli("sync")
+        item = json.loads(self.profile.read_text())["modules"][0]
+        self.assertEqual(item["status"], "resolve-package-manager")
+        self.assertEqual(item["fallback_argv"], [])
+
+    def test_existing_template_and_feature_check(self):
+        src = '---\nid: F-0000\ntitle: "initial"\nrevision: 1\n---\ncustom REQ-0000-01'
+        path = self.put("docs/specs/_template.md", src)
+        args = ["feature", "--title", 'Room "A"', "--id", "F-0042"]
+        self.cli(*args, "--check", code=1)
+        draft = self.specs / "F-0042/spec.md"
+        self.assertFalse(draft.exists())
+        self.cli(*args)
+        self.assertIn("custom REQ-0042-01", draft.read_text())
+        self.assertEqual(path.read_text(), src)
+        self.assertEqual(json.loads(draft.read_text().splitlines()[2][7:]), 'Room "A"')
+
+    def test_invalid_id_and_profile_do_not_publish(self):
+        self.cli("feature", "--id", "../unexpected", "--title", "room", code=2)
+        self.assertFalse(self.profile.exists())
+        self.put(".harness/profile.json", '{"checks":{"unit":{"cwd":"../external"}}}')
+        self.cli("init", code=2)
+        self.assertFalse(self.profile.exists())
+
+    def test_no_link_writes(self):
+        with tempfile.TemporaryDirectory() as other:
+            (self.root / "docs").symlink_to(other)
+            self.cli("feature", "--title", "A", code=2)
+            self.assertEqual(list(Path(other).iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

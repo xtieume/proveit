@@ -212,6 +212,18 @@ you have run.
 
 5. Decide by what the round returned:
 
+   Stage the current round log entry before dispatching more reviewers.
+   Count discoveries from reviewer findings, not from the number of rows
+   typed during the merge. When the current findings meet the rebuild
+   threshold, the current round owns the rebuild. Record its reviewer
+   evidence and the actual source re-read in that entry. Do not append
+   another merged round and perform the rebuild one round later. Run
+   report lint before every new dispatch. If a previously recorded round
+   breached the threshold, preserve that log as evidence, rebuild from
+   source now and begin a fresh log. Never rewrite a past merge as a
+   rebuild that did not occur.
+
+
    * **No material findings** → converged. Stop, and say which round converged.
    * **`New rows` ≥ `Verdict changes`, two rounds running** → the loop is not refining an
      audit, it is discovering the checklist one requirement per round — the set from step 1 or
@@ -389,3 +401,14 @@ When inventory finds only the authoritative spec, record document comparison
 as not applicable. Finish extracting the requirement checklist and return
 its evidence and open decisions. A missing comparison target does not make
 requirement extraction incomplete.
+
+For a spec-only run, compare requirement interpretations against the source.
+Do not generate Missing/Unspecified audit verdicts against a nonexistent
+second document. Record ambiguity at the smallest affected claim. Separate
+behavior required in a stated precondition from unspecified behavior outside
+it. An undefined out-of-precondition case is a scope note unless the source
+requires a specific outcome there. If an output has an ambiguous shape,
+separate its determinate semantic checks from shape-specific checks. Preserve
+both readings with the exact source quote. Ask only if selecting a reading
+is needed to meet the requested scope, and continue work on unaffected REQs
+while the question is pending.

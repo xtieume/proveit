@@ -1,0 +1,102 @@
+---
+name: goalrun-harness
+description: Use when asked to bootstrap or refresh a project's Goalrun test harness, connect existing runners across languages, or scaffold a feature folder with a versioned spec. Handles empty projects, mixed-language repositories, and existing verification profiles.
+---
+
+# Goalrun Harness
+
+**Discovery records candidates. Only Goalrun can certify a feature.** Keep the
+project's commands, test names and review rules authoritative.
+
+## Prepare the project
+
+Set `HARNESS` to this skill's `scripts/harness.py`. Work from the project root
+on POSIX with Python 3.9+. Use the project's actual checkout, not a parent
+directory containing multiple unrelated repositories.
+
+- [ ] Read repository instructions, build files and CI. Check whether an
+  existing `.harness/profile.json`, launcher or spec already covers the request.
+- [ ] Run `python3 "$HARNESS" init --root .` once. On subsequent tasks, run
+  `python3 "$HARNESS" sync --root . --check` before edits and before delivery.
+  Exit 0 means current, 1 means pending writes, 2 means conflict or input error.
+  For 1, run `sync` without `--check` in the authorized workspace and inspect
+  the diff. Repeat the check. For 2, preserve edits and reconcile against the
+  project profile. Never reset the generated checksum to hide a conflict.
+- [ ] Wire this check into the project's existing agent instructions or
+  verification entrypoint when setting up automation. Use a portable path
+  resolved at runtime, never a developer's home directory. CI should check
+  drift without writing. No background service is required.
+
+### Provider setup
+
+Initialization copies the packaged Proveit issue and review templates, lint job,
+offline helpers and optional pre-push hook. Detect the provider from Git remotes
+or project files. Default to GitHub for an empty directory. Set
+`--platform gitlab` for private domains or `--platform both` for mirrors.
+Preserve existing commands and policies. A simple GitLab include list is extended automatically. Otherwise merge
+`- local: "/.gitlab/proveit.yml"` into its top-level include list. Check stage
+compatibility and the merged pipeline before delivery. The local check only
+checks the include spelling. Review existing hooks before enabling the local
+hook (see [starter](assets/proveit/README.md)). For a second provider, use `--platform both`. Do not remove existing automation automatically. Commit generated files including
+dotfiles. Both provider jobs check drift on pushes and proposed changes.
+
+Run `python3 -I .harness/tools/harness.py sync --check` for offline lint.
+Use the installed skill for upgrades. Scripts and managed templates with
+manual changes are conflicts. Preserve and reconcile before proceeding.
+Check the real case from its module, for example:
+
+```sh
+python3 .harness/tools/check.py --case test_hold -- python3 -m pytest -k test_hold --junitxml={report}
+python3 .harness/tools/check.py --format go --case TestHold -- go test -json -count=1 ./...
+```
+
+Choose a unique case name. A skipped, missing or ambiguous result blocks proof.
+For other formats use native project runners with equivalent count checks.
+
+Read `.harness/goalrun.json` as a generated index. Its `inputs` track manifests,
+lockfiles and the original profile. Resolve `runners[].ref` from that profile's
+`checks` or `verification.runners`. Prefer the existing project launcher to
+preserve its filtering and result handling. Inspect each candidate before
+execution. Keep manual commands in the project profile. A directory may have
+only lint or build commands, so verify each runner's purpose.
+
+For an empty project, leave the feature list empty until a real requirement
+exists. For mixed projects, match each affected module to its profile or
+`fallback_argv` in its `cwd`. Discovery covers Go, Python, Dart/Flutter,
+JavaScript/TypeScript and .NET. For other stacks use the native CI command.
+Treat missing sources, conflicting package managers, missing tools or services
+as preparation gaps. Do not substitute a passing example for missing product
+tests. Bind service tests to isolated resources within the granted scope.
+
+## One feature per folder
+
+- [ ] Search current specs by behavior first. Reuse a matching ID. For a new
+  feature run `python3 "$HARNESS" feature --root . --title "Hold a room"`.
+  Give `--id F-0042` only for a reserved ID. The script honors existing flat
+  IDs and creates `docs/specs/F-NNNN/spec.md` from `docs/specs/_template.md`.
+  Preserve legacy flat files. Keep optional diagrams and rules in the folder.
+- [ ] Fill the draft from the source. Replace blank rows with stable
+  `REQ-NNNN-NN` IDs, source quotes and distinguishable cases. Record exclusions,
+  dependencies and affected code paths. On edits bump the revision for a
+  substantive change, preserve surviving IDs and recheck dependent features.
+  Example: a shorter hold changes both room expiry and late refund behavior.
+  Keep executable assertions in the native test tree and evidence in the run.
+
+## Verify the wiring and hand off
+
+- [ ] Check one known case with the intended filter, then a nonexistent ID.
+  Require positive execution counts and the exact intended ID in fresh native
+  results. A zero exit with no matches, only skips or another case must fail.
+  Separate preparation errors, timeouts and assertion failures. If starting
+  from scratch, use a disposable example, break it, confirm that same case
+  fails, restore, rerun and clean up. Report only harness readiness for this.
+- [ ] Give Goalrun the explicit feature spec and run ID. For example,
+  `python3 "$GOALRUN" init hold-v1 --goal "Hold a room" --spec docs/specs/F-0001/spec.md`
+  where `GOALRUN` points to the installed Goalrun engine. Resume an existing
+  run using its original baseline. Follow Goalrun's controller and ledger
+  instructions. Map each requirement to a runnable case and discriminating
+  break. Use docs-review for source gaps and testcase for case coverage.
+- [ ] Rerun affected cases when source, tools, spec or runner changes. Widen
+  scope for shared files or uncertain impact. Use `--only` for diagnosis.
+  Require current whole-ledger `--verify` proof before claiming completion.
+  Report changed paths, modules, actual cases run, blockers and proof scope.
