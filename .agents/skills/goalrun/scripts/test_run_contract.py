@@ -6,13 +6,31 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+
+from contract_coverage import run_checker
 
 SCRIPT = Path(__file__).with_name('goalrun.py')
 EXAMPLE = SCRIPT.parents[4] / 'docs/examples/stock'
 
 
 class ContractRunTests(unittest.TestCase):
+    def test_checker_timeout_kills_child_that_keeps_pipes_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / 'parent.py'
+            child = ("import time; from pathlib import Path; "
+                     "Path('started').touch(); time.sleep(1.25); Path('escaped').touch()")
+            parent.write_text(
+                'import subprocess, sys\n'
+                f'subprocess.Popen([sys.executable, "-c", {child!r}])\n')
+            with self.assertRaisesRegex(TimeoutError, 'checker exceeded'):
+                run_checker([sys.executable, str(parent)], root, [], timeout=0.9)
+            self.assertTrue((root / 'started').is_file(), 'child never started')
+            time.sleep(1.3)
+            self.assertFalse((root / 'escaped').exists(), 'checker child survived timeout')
+
     def test_named_contract_gate(self):
         for name, actions, limit in (
             ('stock', ['+1', '+2', '-1', '-2'], 2),

@@ -4,8 +4,10 @@ import argparse
 import hashlib
 import itertools
 import json
+import os
 from pathlib import Path
 import random
+import signal
 import subprocess
 
 
@@ -59,6 +61,24 @@ def checker_paths(root, pinned):
         require(resolved.is_relative_to(root.resolve()), f'checker path outside workspace: {path}')
         paths[path] = resolved
     return paths
+
+
+def run_checker(checker, root, traces, timeout=120):
+    with subprocess.Popen(checker, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
+        try:
+            stdout, stderr = process.communicate(json.dumps(traces), timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            if isinstance(exc, KeyboardInterrupt):
+                raise
+            raise TimeoutError(f'checker exceeded {timeout} seconds') from exc
+        require(process.returncode == 0, f'checker exited {process.returncode}: {stderr[-1000:]}')
+        return json.loads(stdout)
 
 
 def verify(root, spec, lint=False, requirements=None):
@@ -119,13 +139,7 @@ def verify(root, spec, lint=False, requirements=None):
     if lint:
         return
 
-    try:
-        run = subprocess.run(checker, cwd=root, input=json.dumps(traces), text=True,
-                             capture_output=True, timeout=120, check=False)
-    except subprocess.TimeoutExpired as exc:
-        raise TimeoutError('checker exceeded 120 seconds') from exc
-    require(run.returncode == 0, f'checker exited {run.returncode}: {run.stderr[-1000:]}')
-    actual = json.loads(run.stdout)
+    actual = run_checker(checker, root, traces)
     require(isinstance(actual, list) and len(actual) == len(expected), 'missing checker observations')
     for trace, want, got in zip(traces, expected, actual):
         require(json.dumps(want, sort_keys=True) == json.dumps(got, sort_keys=True), f'counterexample seed={seed} trace={trace!r} expected={want!r} actual={got!r}')

@@ -40,3 +40,71 @@ demonstrates. Serial interleavings exercise externally observable event
 orders. They do not exercise simultaneous database writes, process crashes,
 isolation levels, or an actual payment provider. Additional defects remain
 possible outside the comparisons above.
+
+## Real browser, API and database
+
+See [the acceptance matrix](matrix.md) for the denominator, stop conditions
+and exclusions. The sample uses one disposable PostgreSQL container with
+no published database port. Docker, a local `postgres:17-alpine` image, Node,
+Playwright and a Chromium executable are required for this extension.
+The scripts neither pull images automatically nor install packages.
+The server binds only to loopback and represents a synthetic payment provider
+through its callback API. Run the app with `python3 docs/examples/booking/web.py`
+and open the printed address. Use `?guest=1` for the other guest.
+
+```sh
+python3 docs/examples/booking/run_concurrency.py --rounds 8
+BOOKING_CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+  python3 docs/examples/booking/run_browser.py /tmp/booking-evidence
+BOOKING_CHROME='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+  python3 docs/examples/booking/run_system.py /tmp/booking-system-evidence
+```
+
+When Playwright's default Chromium is installed, omit `BOOKING_CHROME`.
+The system runner copies the fixture into a temporary sibling project and
+uses goalrun init, resume, lint and verify. It executes the browser and DB
+test commands through ledger rows and checks that layout and SQL mutations
+turn the corresponding row red.
+
+### Measured browser and PostgreSQL results
+
+- PostgreSQL **17.12, READ COMMITTED**. Eight rounds passed all **40/40**
+  overlapping transaction pairs. Before releasing the gate, a third
+  connection observed both named contenders in `pg_stat_activity` with
+  `wait_event_type = 'Lock'`. The independent post-commit read checked
+  business outcomes and money. Payment vs expiry exercised both orderings
+  (four booked, four closed). SQLSTATEs 55P03, 40001 and 40P01 are reported
+  distinctly as retryable lock/serialization errors, and none occurred in
+  the successful run. The deliberate read-before-lock mutant committed two
+  holds and was detected. The run took 15.93 seconds.
+- A first initialization hit the image entrypoint's temporary Unix-socket
+  server during bootstrap; that server disappeared before reading the
+  schema. Switching readiness and client checks to container-local TCP
+  made readiness refer to the final server. Runs after that correction
+  started from clean containers and removed them after the test.
+- Browser **2/2** profiles passed the layout, keyboard/focus, loading,
+  validation, stale tab, hold and payment lifecycle, and rollback groups.
+  Dimensions were 1280×900 and 390×844. The two-page flow tested old
+  inventory after a hold had committed. A Playwright route forwarded a
+  real POST to PostgreSQL, discarded its committed response and verified a
+  retry reused the original request key without a second mutation. The
+  browser run took 14.80 seconds.
+- The UI overflow control was detected in **2/2** profiles. The API rejected
+  an out-of-month date with 400 and the mutated API accepted it with 200.
+  The database stale-read and model history controls also produced the
+  documented counterexamples. These controls exercise selected failure
+  shapes; there is no claim of finding all defects outside the matrix.
+
+Visually inspected screenshots are in [evidence](evidence/). They capture
+[desktop availability](evidence/desktop-available.png),
+[desktop refund](evidence/desktop-refunded.png),
+[mobile availability](evidence/mobile-available.png), and
+[mobile refund](evidence/mobile-refunded.png).
+
+The named system replay completed with both ledger rows PASS, both mutations
+VERIFIED and DONE. The passing browser check took 14.06 seconds and the
+passing PostgreSQL race check took 15.99 seconds. Browser evidence was
+captured using Chrome 159.0.8154.113 in headless mode with Playwright 1.65.2,
+Node 22.14.0 and Python 3.13.6. The extended browser and PostgreSQL commands
+are local integration checks; the ordinary CI sample runs the dependency-free
+finite model.

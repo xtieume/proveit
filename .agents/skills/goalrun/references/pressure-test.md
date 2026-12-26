@@ -633,3 +633,29 @@ The renderer test executes the actual template with an existing Node executable 
 (no packages; skipped on Python-only machines); production commands remain Python stdlib only.
 History stays strict on corrupt records; atomic publication prevents ordinary readers from
 seeing torn writes. Old ten-column case tables must add `Evidence`, with kinds or `—` per row.
+
+## Scenario 15 — a green suite misses late payment capture
+
+The last-room booking sample makes a short suite look complete. Two guests
+compete for one room. A capture after expiry and repeated retries can overcharge
+while every short trace stays green.
+
+### Deterministic replay
+
+Run `python3 docs/examples/booking/run_sample.py`. The unextended depth-three
+check accepted the injected overcharge on all 2,379 traces. With the finite
+contract gate, the same implementation was rejected before ledger completion.
+The eight-event regression reports 200 cents captured instead of 100 after a
+hold, payment, two retries, two ticks, another guest's hold and a late callback.
+The restored implementation completed with 3,429 traces, 1,009 obligations,
+975 model transitions and both ledger mutations detected. Model closure
+checked the invariant over 75 reachable model states. This replay compares
+checker outcomes with and without the longer obligations. It does not measure
+agent behavior without the skill or repeat unrelated historical scenarios.
+
+Run `python3 .agents/skills/goalrun/scripts/test_run_contract.py` for the
+three isolated named-run replays. Each checks that missing obligations,
+changed checker inputs and a history-dependent defect block completion, and
+that the corrected sample reaches DONE. The timeout regression starts a
+child holding the output pipes open and checks that it cannot perform its
+delayed side effect after the checker process group is stopped.
