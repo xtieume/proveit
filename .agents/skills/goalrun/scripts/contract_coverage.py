@@ -51,6 +51,16 @@ def replay(contract, trace):
     return observed
 
 
+def checker_paths(root, pinned):
+    require(isinstance(pinned, dict), 'checker_sha256 must be an object')
+    paths = {}
+    for path in pinned:
+        resolved = (root / path).resolve()
+        require(resolved.is_relative_to(root.resolve()), f'checker path outside workspace: {path}')
+        paths[path] = resolved
+    return paths
+
+
 def verify(root, spec, lint=False, requirements=None):
     contract = json.loads((root / spec).read_text())
     for field in ('version', 'source', 'approved_by', 'assumptions', 'precondition', 'postcondition'):
@@ -63,10 +73,8 @@ def verify(root, spec, lint=False, requirements=None):
     pinned = contract['checker_sha256']
     checker = contract['checker']
     require(checker and len(checker) >= 2 and checker[1] in pinned, 'pin the checker entrypoint')
-    for path, digest in pinned.items():
-        resolved = (root / path).resolve()
-        require(resolved.is_relative_to(root.resolve()), f'checker path outside workspace: {path}')
-        require(hashlib.sha256(resolved.read_bytes()).hexdigest() == digest,
+    for path, resolved in checker_paths(root, pinned).items():
+        require(hashlib.sha256(resolved.read_bytes()).hexdigest() == pinned[path],
                 f'checker changed: {path}')
 
     depth = contract['depth']

@@ -30,7 +30,10 @@ class ContractRunTests(unittest.TestCase):
             return result.stdout + result.stderr
 
         spec = root / f'{name}.contract.json'
-        adapter = root / 'adapter.py'
+        # This path is outside the workspace fingerprint's normal source walk.
+        adapter = root / '.testcases/adapter.py'
+        adapter.parent.mkdir()
+        adapter_path = str(adapter.relative_to(root))
         source = (EXAMPLE / 'check_stock.py').read_text().replace('<= 2', f'<= {limit}')
         adapter.write_text(source)
         contract = json.loads((EXAMPLE / 'stock.contract.json').read_text())
@@ -49,10 +52,10 @@ class ContractRunTests(unittest.TestCase):
             }
             for obligation in contract['obligations']:
                 obligation['trace'] = [action[0] + '1' for action in obligation['trace']]
-        contract['checker'] = [sys.executable, adapter.name]
+        contract['checker'] = [sys.executable, adapter_path]
 
         def save():
-            contract['checker_sha256'] = {adapter.name: hashlib.sha256(adapter.read_bytes()).hexdigest()}
+            contract['checker_sha256'] = {adapter_path: hashlib.sha256(adapter.read_bytes()).hexdigest()}
             spec.write_text(json.dumps(contract))
 
         save()
@@ -81,6 +84,7 @@ class ContractRunTests(unittest.TestCase):
 
         broken = source.replace('held = candidate', 'held = candidate if len(observations) < 2 else held')
         adapter.write_text(broken)
+        self.assertTrue(json.loads(cli('inspect', name))['proof_stale'])
         self.assertIn('checker changed', cli(*args, '--verify', code=1))
         save()
         self.assertIn('counterexample seed=', cli(*args, '--verify', code=1))

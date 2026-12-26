@@ -486,6 +486,16 @@ def fingerprint(store, view, engine):
                          directory_contents(target, engine, frozenset({target}))]
         else:
             spec_mark = input_mark(full, engine)
+            if spec.endswith('.contract.json'):
+                # Explicitly pinned checker inputs may be ignored by the workspace walk.
+                try:
+                    contract = json.loads(Path(full).read_text())
+                    pinned = contract_coverage.checker_paths(
+                        Path(store.root), contract['checker_sha256'])
+                    spec_mark = [spec_mark, {key: input_mark(str(path), engine)
+                                             for key, path in pinned.items()}]
+                except (OSError, ValueError, KeyError, TypeError):
+                    spec_mark = [spec_mark, 'invalid checker declaration']
     return {group: digest(json.dumps(value, sort_keys=True).encode()) for group, value in (
         ('runtime', runtime), ('source', {'metadata': metadata, 'workspace': files}),
         ('run-inputs', inputs), ('spec', [spec, spec_mark]))}
