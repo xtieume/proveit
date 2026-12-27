@@ -9,6 +9,20 @@ TOOL = Path(__file__).resolve().parents[1] / ".agents/skills/goalrun-harness/scr
 
 
 class Runner(unittest.TestCase):
+    def test_timeout_tree(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "late"
+            child = "import time,pathlib;time.sleep(1.5);pathlib.Path('late').touch()"
+            parent = "import subprocess,sys,time;subprocess.Popen([sys.executable,'-c',sys.argv[1]]);time.sleep(8)"
+            p = subprocess.run([sys.executable, TOOL, "--timeout", "1", "--format", "go",
+                                "--case", "x", "--", sys.executable, "-c", parent, child],
+                               cwd=tmp, capture_output=True, timeout=6)
+            self.assertEqual(p.returncode, 2)
+            self.assertIn(b"timeout", p.stderr)
+            time.sleep(1)
+            self.assertFalse(marker.exists())
+
     def test_junit(self):
         for body, code in (("", 2), ("<testcase name='other'/>", 2),
                            ("<testcase name='x'><skipped/></testcase>", 2),

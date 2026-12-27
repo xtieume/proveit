@@ -8,6 +8,37 @@ description: Use when asked to set up development rules and lifecycle skills, bo
 **Discovery records candidates. Require evidence from the configured verifier.** Keep the
 project's commands, test names and review rules authoritative.
 
+## Default request: /goalrun-harness setup harness cho dự án này đi
+
+Own the entire setup. A single request authorizes local setup and checks.
+Do not ask the user to prepare a profile, bindings, commands or templates.
+Resolve the installed skill directory from this SKILL.md. Work in the
+requested project and never install from the target project's own scripts.
+
+1. Inspect existing instructions, task scripts, manifests, remotes, CI,
+   tests and hooks. Read instruction bodies and infer equivalent roles.
+   Write any needed bindings as described below before generating defaults.
+2. Run `python3 -I "<skill-directory>/scripts/harness.py" setup --root .`.
+   This creates or upgrades the project and rechecks convergence. It enables
+   the generated pre-push hook in a free default Git hook location.
+3. Handle every agent follow-up yourself. Integrate existing launchers,
+   mirror commands, custom checks and hooks without dropping prior behavior.
+   Link the workflow from the project's entry point. Connect approved test
+   commands to profile gates and CI. If only drift checks exist, create
+   a project test job for the detected provider with the required runtime,
+   locked dependencies and `python3 -I .harness/tools/gates.py test`.
+   Inspect the actual framework. For a standard-library Python suite use
+   `python3 -m unittest discover -s tests` when appropriate. Verify nonzero
+   discovered tests and a deliberate failure before trusting the command.
+   Inspect exclusions for local evidence.
+   Do not invent product features, test results or remote permissions.
+4. Run the installed setup again after integration. Run offline lint,
+   validate all instruction links and exercise a disposable feature in an
+   isolated copy. Run applicable local checks. Verify push rejection and
+   provider description checks without publishing. Report actual paths,
+   coverage, untested requirements and any unresolved integration.
+   A clean generator exit alone does not complete setup.
+
 ## Prepare the project
 
 Set `HARNESS` to this skill's `scripts/harness.py`. Work from the project root

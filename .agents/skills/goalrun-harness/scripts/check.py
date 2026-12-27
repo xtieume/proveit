@@ -1,5 +1,7 @@
 """Run a trusted project command with a fresh JUnit XML or go test -json result."""
 import argparse
+import os
+import signal
 import json
 from pathlib import Path
 import subprocess
@@ -15,6 +17,28 @@ def junit(path):
         yield row.get("name"), state
 
 
+def run_case(argv, timeout):
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, text=True,
+                          start_new_session=os.name == "posix") as proc:
+        try:
+            stdout, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            elif os.name == "nt":
+                try:
+                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                                   capture_output=True, timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            proc.kill()
+            raise
+        return subprocess.CompletedProcess(argv, proc.returncode, stdout)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--case", required=True)
@@ -28,8 +52,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         report = Path(tmp) / "result.xml"
         try:
-            result = subprocess.run([arg.replace("{report}", str(report)) for arg in argv],
-                                    timeout=args.timeout, stdout=subprocess.PIPE, text=True)
+            result = run_case([arg.replace("{report}", str(report)) for arg in argv], args.timeout)
             if args.format == "go":
                 events = [json.loads(line) for line in result.stdout.splitlines()]
                 rows = [(e["Test"], e["Action"]) for e in events if "Test" in e

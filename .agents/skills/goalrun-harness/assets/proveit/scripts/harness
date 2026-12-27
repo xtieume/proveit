@@ -29,8 +29,7 @@ case "$action" in
             fi
             exec python3 -I "$src" init --root "$root"
         fi ;;
-    sync-agents) [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --check ]; } || usage ;;
-    sync) [ "$#" -eq 0 ] || usage ;;
+    sync|sync-agents) [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --check ]; } || usage ;;
     lint|check) [ "$#" -eq 0 ] || usage; action=sync; set -- --check ;;
     feature)
         case "$#:${1:-}" in

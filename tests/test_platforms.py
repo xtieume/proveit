@@ -23,6 +23,9 @@ class Platforms(unittest.TestCase):
 
     def test_proveit(self):
         self.call("init", "--platform", "both")
+        for action in ("sync", "sync-agents"):
+            subprocess.run([self.root / "scripts/harness", action, "--check"],
+                           cwd=self.root, check=True)
         for name in (".github/ISSUE_TEMPLATE/feature.yml", ".github/PULL_REQUEST_TEMPLATE.md"):
             self.assertEqual((ROOT / name).read_bytes(), (self.root / name).read_bytes())
         for name in (".gitlab/issue_templates/Feature.md", ".gitlab/merge_request_templates/Default.md"):

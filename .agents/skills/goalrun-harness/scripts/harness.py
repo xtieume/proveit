@@ -468,9 +468,46 @@ def project_lock(root):
             os.close(fd)
 
 
+def setup_summary(root):
+    """Install only our own pre-push hook, never activate unrelated hooks."""
+    index = json.loads((root / ".harness/index.json").read_bytes())
+    pending = []
+    for name in ("AGENTS.md", "scripts/harness", ".githooks/pre-push"):
+        if name not in index["managed"]:
+            pending.append(f"review project integration: {name}")
+    if (root / ".git").exists():
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+        hooks = Path(git("rev-parse", "--path-format=absolute", "--git-path", "hooks"))
+        source = root / ".githooks/pre-push"
+        target = hooks / "pre-push"
+        if hooks.is_symlink() or target.is_symlink():
+            pending.append("review linked Git hooks")
+        elif target.exists():
+            if not target.is_file() or target.read_bytes() != source.read_bytes() or not os.access(target, os.X_OK):
+                pending.append("review active pre-push hook")
+        elif subprocess.run(["git", "-C", str(root), "config", "--get", "core.hooksPath"],
+                            stdout=subprocess.DEVNULL).returncode != 1:
+            pending.append("integrate configured hooks directory")
+        elif ".githooks/pre-push" in index["managed"]:
+            hooks.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as stream:
+                stream.write(source.read_bytes())
+            target.chmod(0o755)
+            print("enabled local pre-push hook")
+    else:
+        pending.append("no Git checkout; rerun setup after git init")
+    print(f"{index['platform']}: {len(index['rules'])} rules, {len(index['skills'])} skills")
+    if not index["modules"]:
+        pending.append("no detected module; inspect project tests")
+    for task in pending:
+        print("agent follow-up:", task)
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "sync", "sync-agents", "feature"])
+    parser.add_argument("action", choices=["setup", "init", "sync", "sync-agents", "feature"])
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--check", action="store_true", help="read only, exit 1 if writes needed")
     parser.add_argument("--platform", choices=("github", "gitlab", "both"))
@@ -482,8 +519,14 @@ def main():
     try:
         root = args.root.resolve(strict=True)
         with project_lock(root):
-            return reconcile(root, args)
-    except (OSError, ValueError, TypeError, AttributeError) as exc:
+            status = reconcile(root, args)
+            if args.action != "setup" or args.check or status:
+                return status
+            args.check = True
+            if reconcile(root, args):
+                raise ValueError("setup did not converge; review pending changes")
+            return setup_summary(root)
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError) as exc:
         print(f"harness: {exc}", file=sys.stderr)
         return 2
 

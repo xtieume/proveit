@@ -26,6 +26,18 @@ class HarnessTest(unittest.TestCase):
         dest.write_text(data)
         return dest
 
+    def test_one_request_setup(self):
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        self.cli("setup", "--check", code=1)
+        self.assertFalse(self.profile.exists())
+        self.cli("setup")
+        hook = self.root / ".git/hooks/pre-push"
+        self.assertEqual(hook.read_bytes(), (self.root / ".githooks/pre-push").read_bytes())
+        hook.write_text("custom")
+        self.assertIn("review active pre-push", self.cli("setup"))
+        self.assertEqual(hook.read_text(), "custom")
+        self.cli("setup", "--check")
+
     def test_empty_and_repeat(self):
         self.cli("sync", "--check", code=1)
         self.assertEqual(list(self.root.iterdir()), [])
