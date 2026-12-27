@@ -442,6 +442,15 @@ def git_symbolic_branch(root):
     return result.stdout.decode().strip() if result.returncode == 0 else None
 
 
+def plan_contract(plan):
+    if not isinstance(plan, dict) or not isinstance(plan.get('requirements'), dict):
+        raise ValueError('coverage plan must enumerate requirements')
+    contract = plan.get('contract')
+    if contract is not None and not isinstance(contract, dict):
+        raise ValueError('coverage contract must be an object')
+    return contract
+
+
 def fingerprint(store, view, engine):
     """Digest per input group, so inspect can say which group staled a proof."""
     # Synthetic metadata and workspace paths have separate collision-free namespaces.
@@ -501,7 +510,7 @@ def fingerprint(store, view, engine):
         inputs['coverage_plan'] = plan
         try:
             pinned = contract_coverage.checker_paths(
-                Path(store.root), (plan.get('contract') or {}).get('checker_sha256', {}))
+                Path(store.root), (plan_contract(plan) or {}).get('checker_sha256', {}))
             inputs['coverage_checkers'] = {key: input_mark(str(path), engine)
                                            for key, path in pinned.items()}
         except (OSError, ValueError, TypeError):
@@ -866,8 +875,7 @@ def require_baseline(view, engine):
 
 
 def validate_coverage_plan(plan, requirements):
-    if not isinstance(plan, dict) or not isinstance(plan.get('requirements'), dict):
-        raise ValueError('coverage plan must enumerate requirements')
+    contract = plan_contract(plan)
     decisions = plan['requirements']
     if set(decisions) != set(requirements):
         raise ValueError('coverage plan must classify every current REQ')
@@ -882,7 +890,6 @@ def validate_coverage_plan(plan, requirements):
             modeled.add(requirement)
         elif mode != 'ledger':
             raise ValueError(f'{requirement}: invalid coverage classification')
-    contract = plan.get('contract')
     measured = {item['req'] for item in contract['obligations']} if contract else set()
     if measured != modeled:
         raise ValueError('generated contract must cover exactly the modeled REQs')
@@ -938,11 +945,13 @@ def named_engine(engine, args):
                                             print(f'Coverage {requirement}: ledger — {decision["reason"]}')
                                 if target:
                                     contract_coverage.verify(Path(store.root), target, lint=args.lint_ledger,
-                                                             requirements=requirements)
+                                                             requirements=requirements,
+                                                             workspace_fd=session.workspace_fd)
                             except (OSError, ValueError, KeyError, TypeError, engine.Misuse) as exc:
-                                session.record_check('contract coverage', 1, str(exc),
+                                detail = str(exc).replace(session.token, '[redacted]') if session.token else str(exc)
+                                session.record_check('contract coverage', 1, detail,
                                                      isinstance(exc, TimeoutError), phase='coverage')
-                                print(f'NOT DONE — contract coverage: {exc}')
+                                print(f'NOT DONE — contract coverage: {detail}')
                                 code = 1
                                 return code
                     if args.verify == '':
@@ -1108,8 +1117,7 @@ def lifecycle(engine, argv):
                 raise RunError('generated coverage requires an ordinary source spec')
             try:
                 plan = json.load(sys.stdin)
-                if not isinstance(plan, dict) or not isinstance(plan.get('requirements'), dict):
-                    raise ValueError('coverage plan must enumerate requirements')
+                plan_contract(plan)
             except ValueError as exc:
                 raise RunError(str(exc)) from exc
             checkpoint = view['checkpoint']

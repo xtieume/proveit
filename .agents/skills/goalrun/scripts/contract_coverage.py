@@ -63,9 +63,10 @@ def checker_paths(root, pinned):
     return paths
 
 
-def run_checker(checker, root, traces, timeout=120):
+def run_checker(checker, root, traces, timeout=120, *, workspace_fd=None):
     with subprocess.Popen(checker, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
+                          stderr=subprocess.PIPE, text=True, start_new_session=True,
+                          pass_fds=(workspace_fd,) if workspace_fd is not None else ()) as process:
         try:
             stdout, stderr = process.communicate(json.dumps(traces), timeout=timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
@@ -81,7 +82,7 @@ def run_checker(checker, root, traces, timeout=120):
         return json.loads(stdout)
 
 
-def verify(root, spec, lint=False, requirements=None):
+def verify(root, spec, lint=False, requirements=None, *, workspace_fd=None):
     contract = spec if isinstance(spec, dict) else json.loads((root / spec).read_text())
     for field in ('version', 'source', 'assumptions', 'precondition', 'postcondition'):
         require(contract[field], f'missing {field}')
@@ -141,7 +142,7 @@ def verify(root, spec, lint=False, requirements=None):
     if lint:
         return
 
-    actual = run_checker(checker, root, traces)
+    actual = run_checker(checker, root, traces, workspace_fd=workspace_fd)
     require(isinstance(actual, list) and len(actual) == len(expected), 'missing checker observations')
     for trace, want, got in zip(traces, expected, actual):
         require(json.dumps(want, sort_keys=True) == json.dumps(got, sort_keys=True), f'counterexample seed={seed} trace={trace!r} expected={want!r} actual={got!r}')

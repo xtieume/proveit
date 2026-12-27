@@ -1,6 +1,9 @@
 """Exercise the real named-run contract gate with three isolated sample projects."""
 
+import fcntl
 import hashlib
+import os
+import signal
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from contract_coverage import run_checker
 
@@ -140,6 +144,21 @@ json.dump([observe(trace) for trace in json.load(sys.stdin)], sys.stdout)
             self.assertIn('classify every', cli(*args, '--verify', code=1))
         save()
 
+        if name == 'door':
+            checkpoint = run.parent / 'checkpoint.json'
+            original = checkpoint.read_bytes()
+            malformed = {'requirements': {'REQ-A': {}}, 'contract': 1}
+            error = cli('coverage-plan', name, '--token', token, stdin=json.dumps(malformed), code=2)
+            self.assertIn('contract must be an object', error)
+            self.assertEqual(checkpoint.read_bytes(), original)
+            # Recover an invalid checkpoint written by a previous version.
+            saved = json.loads(original)
+            saved['coverage_plan']['contract'] = 1
+            checkpoint.write_text(json.dumps(saved))
+            cli('inspect', name)
+            cli('coverage-plan', name, '--token', token, stdin='{"requirements": {}}')
+            save()
+
         missing = contract['obligations'].pop()
         save()
         self.assertIn('categories missing', cli(*args, '--lint-ledger', code=1))
@@ -174,6 +193,41 @@ json.dump([observe(trace) for trace in json.load(sys.stdin)], sys.stdout)
         adapter.write_text(source)
         save()
         self.assertIn('DONE', cli(*args, '--verify'))
+
+        if name == 'stock':
+            adapter.write_text("import os, sys; sys.exit('diagnostic ' + os.environ['GOALRUN_TOKEN'])")
+            save()
+            with patch.dict(os.environ, GOALRUN_TOKEN=token):
+                output = cli(*args, '--verify', code=1)
+            logs = ''.join(log.read_text() for log in (run.parent / 'evidence').glob('*.log'))
+            for diagnostic in (output, logs):
+                self.assertNotIn(token, diagnostic)
+                self.assertIn('diagnostic [redacted]', diagnostic)
+
+        if name == 'seat-capacity':
+            adapter.write_text("import os, time; from pathlib import Path; "
+                               "Path('pid.tmp').write_text(str(os.getpid())); "
+                               "Path('pid.tmp').rename('pid'); time.sleep(30)")
+            save()
+            proc = subprocess.Popen([sys.executable, str(SCRIPT), *args, '--verify'], cwd=root,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            marker = root / 'pid'
+            try:
+                deadline = time.monotonic() + 10
+                while not marker.exists() and proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(marker.exists(), 'checker did not start')
+                proc.kill()
+                proc.wait(timeout=5)
+                with (root / '.testcases/goalrun.lock').open('r+') as lock:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                if marker.exists():
+                    os.kill(int(marker.read_text()), signal.SIGKILL)
 
 
 if __name__ == '__main__':
