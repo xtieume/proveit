@@ -65,6 +65,40 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("missing-directory", data)
         self.assertEqual(local.read_text(), raw)
 
+    def test_generated_profile(self):
+        self.cli("init")
+        path = self.root / ".harness/profile.json"
+        self.assertEqual(json.loads(path.read_bytes())["checks"], {})
+        self.put("api/go.mod", "module sample")
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        config = json.loads(path.read_bytes())
+        key = next(iter(config["checks"]))
+        self.assertEqual(config["checks"][key]["argv"][:2], ["go", "test"])
+        config["checks"][key]["argv"] = ["custom"]
+        path.write_text(json.dumps(config))
+        self.put("core/pyproject.toml")
+        self.cli("sync")
+        checks = json.loads(path.read_bytes())["checks"]
+        self.assertEqual(checks[key]["argv"], ["custom"])
+        self.assertTrue(any("pytest" in check["argv"] for check in checks.values()))
+        self.cli("sync", "--check")
+        path.unlink()
+        self.cli("sync", code=2)
+        self.assertFalse(path.exists())
+
+    def test_browser_extension(self):
+        self.put("manifest.json", '{"manifest_version":3,"name":"Demo"}')
+        self.put("tests/messages.test.cjs")
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        check = next(iter(json.loads(profile.read_bytes())["checks"].values()))
+        self.assertEqual(check["argv"], ["node", "--test", "tests/messages.test.cjs"])
+        self.put("tests/ui.test.cjs")
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        self.assertIn("tests/ui.test.cjs", profile.read_text())
+
     def test_manual(self):
         self.cli("init")
         self.profile.write_text('{"edited":true}')

@@ -108,3 +108,12 @@ Fill each with actual results or N/A and a concrete reason. State pending work
 explicitly. Never check an unverified item. Validate the body file before submission
 with `python3 .harness/tools/description.py BODY.md`. After GitLab description edits,
 start a new merge request pipeline. Require the description job in merge settings.
+
+## Project-owned profile
+
+Initialize .harness/profile.json even in an empty project. With discovery set
+to auto, sync refreshes generated checks and keeps edited commands. Profiles
+without this opt-in stay untouched. Add project-specific commands as named
+checks with cwd, argv and timeout. Review candidate commands before execution.
+For custom launchers, connect lint and verification without replacing existing
+gates. Reconcile existing provider templates with the 15 required headings.

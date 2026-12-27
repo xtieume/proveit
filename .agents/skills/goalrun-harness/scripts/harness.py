@@ -98,11 +98,11 @@ def fail_walk(error):
     raise error
 
 
-def discover(root):
+def discover(root, profile_bytes=None):
     inputs, runners, modules = {}, [], []
     source = local(root, ".harness/profile.json")
-    if source.is_file():
-        raw = source.read_bytes()
+    if profile_bytes is not None or source.is_file():
+        raw = profile_bytes if profile_bytes is not None else source.read_bytes()
         inputs[".harness/profile.json"] = digest(raw)
         profile = json.loads(raw)
         groups = [("checks", profile.get("checks", {})),
@@ -119,6 +119,20 @@ def discover(root):
                          and not (folder / d).is_symlink())
         cwd = str(folder.relative_to(root))
         refs = [item["ref"] for item in runners if item["cwd"] == cwd]
+        if "manifest.json" in names and "package.json" not in names:
+            extension = local(root, folder.relative_to(root) / "manifest.json")
+            try:
+                manifest = json.loads(extension.read_bytes())
+            except (ValueError, UnicodeError):
+                manifest = None
+            if isinstance(manifest, dict) and manifest.get("manifest_version") in (2, 3):
+                inputs[str(extension.relative_to(root))] = digest(extension.read_bytes())
+                tests = sorted(str(path.relative_to(folder)) for path in
+                               local(root, folder.relative_to(root) / "tests").glob("*.test.*")
+                               if path.suffix in (".js", ".cjs", ".mjs") and not path.is_symlink())
+                modules.append({"cwd": cwd, "language": "javascript", "manifest": "manifest.json",
+                                "profile_refs": refs, "fallback_argv": [["node", "--test", *tests]] if tests else [],
+                                "status": "candidate" if tests else "missing-runner"})
         for name in sorted(names):
             if name not in FILES and not name.endswith(".csproj"):
                 continue
@@ -311,6 +325,37 @@ def install(root, args, old, changes):
     return {"platform": platform, "managed": managed}
 
 
+def prepare_profile(root, old, changes):
+    path = local(root, ".harness/profile.json")
+    if path.exists():
+        profile = json.loads(path.read_bytes())
+        if profile.get("discovery") != "auto":
+            return discover(root)
+    else:
+        if ".harness/profile.json" in old.get("inputs", {}):
+            raise ValueError("missing project profile; restore it before syncing")
+        profile = {"schema": 1, "discovery": "auto", "checks": {}}
+    checks = profile["checks"]
+    generated = {}
+    for name, signature in old.get("generated_checks", {}).items():
+        if name in checks and digest(encode(checks[name])) == signature:
+            del checks[name]
+    for module in discover(root)["modules"]:
+        for number, argv in enumerate(module["fallback_argv"], 1):
+            name = f"{module['cwd']}/{module['manifest']}:{number}"
+            if name not in checks:
+                checks[name] = {"cwd": module["cwd"], "argv": argv, "timeout": 300}
+                generated[name] = digest(encode(checks[name]))
+    raw = encode(profile)
+    if path.exists() and profile == json.loads(path.read_bytes()):
+        raw = path.read_bytes()
+    else:
+        changes[path] = raw
+    mapping = discover(root, raw)
+    mapping["generated_checks"] = generated
+    return mapping
+
+
 def reconcile(root, args):
     dest = local(root, ".harness/index.json")
     specs = local(root, "docs/specs")
@@ -327,13 +372,13 @@ def reconcile(root, args):
         changes_legacy = {}
     ids = feature_ids(specs)
     changes = {}
-    mapping = discover(root)
     old = changes_legacy
     if dest.exists():
         old = json.loads(dest.read_bytes())
         stamp = old.pop("generated_sha256", None)
         if old.get("schema") != 1 or stamp != digest(encode(old)):
             raise ValueError("manual changes or incompatible .harness/index.json; preserve and reconcile")
+    mapping = prepare_profile(root, old, changes)
     mapping.update(install(root, args, old, changes))
     if args.action == "feature":
         path, raw = new_spec(specs, ids, args, template.read_text(encoding="utf8") if template.exists() else TEMPLATE)
