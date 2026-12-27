@@ -5,6 +5,32 @@ on:
   push:
 
 jobs:
+  eval:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 tests/test_eval.py
+      - name: Compare skill behavior
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git merge-base origin/main HEAD)
+          fi
+          python3 tests/eval_skills.py "$BASE" HEAD
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skill-eval
+          path: eval.json
+          if-no-files-found: error
+
   test:
     runs-on: ubuntu-latest
     steps:

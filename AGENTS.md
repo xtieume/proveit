@@ -54,3 +54,18 @@ Cannot run it, or `main` has no copy yet? Pick by hand from
 - `ledger.tsv`, `signoff.tsv`, `verify-waivers.json` or run store renamed/reordered → flag it.
   Safe: append new columns or keys.
 - A step in "Making changes" skipped → flag it.
+
+## Skill evaluation
+
+Before claiming improvement, run `python3 tests/eval_skills.py origin/main HEAD --output /tmp/eval.json`
+on committed code in an isolated environment. CI compares against the PR base or previous push.
+Read both commit IDs and each paired outcome in the skill-eval artifact. Retain previous
+probes and add a failing example for each behavior change. A missing check or failing
+candidate blocks the change. Added coverage and unchanged results do not prove improvement.
+
+The automated checks exercise selected Goalrun report cases, the booking fault when supported,
+harness scenarios from both revisions, local self-checks, rendering and skill metadata.
+Inspect the failure reason before crediting a gain. Different suite versions can overlap.
+For instruction changes, also compare fresh sessions on the same frozen projects, prompts,
+model and tool permissions. Record first attempts, missed requirements and detected faults.
+Never infer agent quality from metadata or self-checks alone.
