@@ -86,3 +86,16 @@ both session reports. Record model, revision pair and environment. Examine every
 loss and any failed candidate check before accepting. Repeat with new pairs
 before attributing a difference to the instructions. This is a controller task,
 not a substitute for CI or a claim that CI can launch an agent.
+
+### Local evaluation before push
+
+In each trusted Proveit worktree run `python3 tests/pre_eval.py --install` once.
+Keep existing custom hooks and chain the controller with the same Git input if present.
+Push a clean topic HEAD with feature trailers and a local origin/main reference.
+The local hook runs the regression suites, packaging, feature coverage, and paired
+revision checks without a CI service. Changes to goalrun-harness or the trial controller
+also launch two fresh Codex CLI sessions (requires Codex login and model access).
+The first installation with no earlier skill runs two candidate smoke trials.
+Inspect the printed temporary directory for comparison.json, test logs and trial/result.json.
+Missing prerequisites or failed checks block the push. Real PR text, cloud reviewers and
+other operating systems still require their respective environments.
