@@ -54,6 +54,13 @@ class Starter(unittest.TestCase):
             self.assertNotIn(b"goalrun", data.lower())
         adapter = self.project / ".harness/verify.sh"
         adapter.write_text('exec python3 -B -m unittest discover -s cases\n')
+        skill = self.project / ".agents/skills/implement-feature/SKILL.md"
+        self.assertIn("GOALRUN_TOKEN", skill.read_text())
+        self.invoke("lint", success=False)
+        self.invoke("sync")
+        self.assertNotIn("GOALRUN_TOKEN", skill.read_text())
+        self.assertNotEqual(before[-1], stable[-1].read_bytes())
+        before[-1] = stable[-1].read_bytes()  # regenerated skill hashes
         cases = self.project / "cases"
         cases.mkdir()
         case = cases / "test_price.py"

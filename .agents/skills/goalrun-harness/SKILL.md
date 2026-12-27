@@ -139,7 +139,7 @@ tests. Bind service tests to isolated resources within the granted scope.
 - [ ] Inspect the project-owned `.harness/verify.sh`. Use the selected verifier's
   preparation steps and run `./scripts/harness verify` for final evidence.
   Existing custom launchers need an equivalent entrypoint. Preserve the adapter
-  during upgrades. Changing it invalidates prior results. Repeat affected checks
+  during upgrades. Changing it invalidates prior results. Run ./scripts/harness sync to refresh the implementation skill and index. Repeat affected checks
   and require fresh evidence for the entire scope before declaring completion.
 - [ ] The default [Goalrun adapter](assets/adapters/goalrun.sh) requires a prepared
   run. Follow the installed Goalrun instructions for spec, ledger and mutations.
