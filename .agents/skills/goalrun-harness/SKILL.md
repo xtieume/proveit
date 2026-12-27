@@ -133,3 +133,13 @@ For every push include Feature: F-0001 r3 (actual ID and revision) as a commit
 trailer and F-0001 r3 under Feature and revision in the change description.
 Preserve existing approval hooks and integrate .harness/tools/push.py with
 Git's pre-push stdin and remote name. Check full history for scope comparisons.
+
+## Feature folder maintenance
+
+Run sync to upgrade existing folder features. Each .harness/features/F-NNNN/
+contains feature.json and generated requirements.md, testcases.md and
+dependencies.json. Edit requirements and cases in the linked source spec.
+Edit dependency and check mappings in feature.json. Review history.md after
+each revision. Add decisions and rationale to decisions.md, and store only
+sanitized evidence under evidence/ by revision and tested commit. Never
+treat a generated folder or historical result as current proof.

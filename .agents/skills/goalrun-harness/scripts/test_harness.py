@@ -160,6 +160,29 @@ class HarnessTest(unittest.TestCase):
         file.write_text(json.dumps(data))
         self.cli("sync", code=2)
 
+    def test_feature_bundle(self):
+        self.cli("feature", "--title", "Booking")
+        folder = self.root / ".harness/features/F-0001"
+        spec = self.specs / "F-0001/spec.md"
+        for name in ("requirements.md", "testcases.md", "decisions.md", "dependencies.json",
+                     "history.md", "evidence/README.md"):
+            self.assertTrue((folder / name).is_file(), name)
+        (folder / "decisions.md").write_text("Manual decision")
+        (folder / "evidence/run.md").write_text("Archived")
+        spec.write_text(spec.read_text().replace("revision: 1", "revision: 2")
+                        .replace("## Test cases", "## Test cases\n\nCase B"))
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        self.cli("sync", "--check")
+        self.assertIn("Case B", (folder / "testcases.md").read_text())
+        self.assertNotIn("Case B", (folder / "requirements.md").read_text())
+        self.assertEqual((folder / "decisions.md").read_text(), "Manual decision")
+        self.assertEqual((folder / "evidence/run.md").read_text(), "Archived")
+        self.assertEqual((folder / "history.md").read_text().count("## r2"), 1)
+        (folder / "requirements.md").write_text("manual")
+        self.cli("sync", code=2)
+        self.assertEqual((folder / "requirements.md").read_text(), "manual")
+
     def test_manual(self):
         self.cli("init")
         self.profile.write_text('{"edited":true}')

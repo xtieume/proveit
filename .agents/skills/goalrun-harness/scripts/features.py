@@ -48,6 +48,51 @@ def validate(record, key, checks, ids):
         raise ValueError(f"{key}: invalid dependencies")
 
 
+def bundle(root, key, item, old, record, text, changes, local, encode, digest):
+    def file(name):
+        return local(root, f".harness/features/{key}/{name}")
+
+    sections = re.split(r"(?m)^##[ \t]+([^\n]+)\n", text)
+    bodies = dict(zip(sections[1::2], sections[2::2]))
+    rev = item["revision"]
+    outputs = {}
+    for name, title in (("requirements.md", "Requirements"), ("testcases.md", "Test cases")):
+        body = bodies.get(title, "").strip() or "No entries in the source specification."
+        outputs[name] = (f"# {key} · {title} · r{rev}\n\n"
+                         f"Generated from [spec.md](../../../{record['spec']}). Edit the source and sync.\n\n"
+                         f"{body}\n").encode()
+    outputs["dependencies.json"] = encode({k: record[k] for k in ("id", "revision", "dependencies",
+                                                                   "required_checks", "allowed_paths")})
+    item["documents"] = {}
+    for name, raw in outputs.items():
+        path = file(name)
+        current = path.read_bytes() if path.exists() else None
+        if current != raw:
+            if current is not None and digest(current) != old.get("documents", {}).get(name):
+                raise ValueError(f"{path}: preserve manual changes and reconcile with source")
+            changes[path] = raw
+        item["documents"][name] = digest(raw)
+
+    history = file("history.md")
+    previous = history.read_text(encoding="utf8") if history.exists() else f"# {key} · Revision history\n"
+    marker = f"## r{rev}"
+    if marker not in previous.splitlines():
+        if not history.exists() and old.get("documents"):
+            raise ValueError(f"{key}: restore deleted history from version control")
+        changes[history] = (previous.rstrip() + f"\n\n{marker}\n\n"
+                            f"Spec SHA-256: `{item['spec']}`\n\n"
+                            f"Acceptance: {', '.join(record['acceptance']) or 'pending'}\n").encode()
+
+    for name, body in {
+        "decisions.md": "Record the decision, alternatives, reason and affected requirements here.",
+        "evidence/README.md": ("Keep evidence by revision and commit. Link the case, command, expected and "
+                               "actual result. Redact secrets and private data. Earlier runs remain historical."),
+    }.items():
+        path = file(name)
+        if not path.exists():
+            changes[path] = f"# {key} · {name.split('.')[0].split('/')[0].title()}\n\n{body}\n".encode()
+
+
 def reconcile_features(root, specs, index, previous, changes, checks, local, encode, digest):
     base = local(root, ".harness/features")
     if base.exists():
@@ -81,6 +126,7 @@ def reconcile_features(root, specs, index, previous, changes, checks, local, enc
             original = None
             record = {**identity, **derived, **defaults}
         validate(record, key, checks, index.keys())
+        bundle(root, key, item, old, record, raw.decode("utf8"), changes, local, encode, digest)
         edges[key] = record["dependencies"]
         if original != record:
             changes[path] = encode(record)
