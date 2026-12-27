@@ -26,7 +26,7 @@ def defaults(rules, stages):
     for key, trigger, action, output, failure in stages:
         steps = "\n".join(f"{number}. {sentence}" for number, sentence in
                           enumerate(re.split(r"(?<=\.) (?=[A-Z])", action), 1))
-        if key == "implement-feature":
+        if key in ("create-feature", "implement-feature", "verify-feature"):
             steps = action
         result["skills"][key] = (
             f"---\nname: {key}\ndescription: {trigger}.\n---\n# {trigger}\n\n"

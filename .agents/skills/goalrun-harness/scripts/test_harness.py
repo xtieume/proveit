@@ -79,6 +79,18 @@ class HarnessTest(unittest.TestCase):
         self.cli("sync", code=2)
         self.assertEqual(guide.read_text(), "local work")
 
+    def test_verifier_handoff(self):
+        self.cli("setup")
+        folder = self.root / ".agents/skills"
+        create = (folder / "create-feature/SKILL.md").read_text()
+        for key in ('init "$GOALRUN_RUN"', 'resume "$GOALRUN_RUN"', 'reqs.txt',
+                    'GOALRUN_TOKEN', 'allowed_paths', 'F-0001-r2', 'plan-feature'):
+            self.assertIn(key, create)
+        verify = (folder / "verify-feature/SKILL.md").read_text()
+        for key in ("write-ledger", "--lint-ledger", "whole_ledger_verified", "proof_stale"):
+            self.assertIn(key, verify)
+        self.cli("sync", "--check")
+
     def test_delivery_route(self):
         self.put(".agents/skills/verify-done/SKILL.md", "Keep signed checks")
         self.put(".harness/bindings.json", json.dumps({"skills": {"verify-feature": "verify-done"}}))
