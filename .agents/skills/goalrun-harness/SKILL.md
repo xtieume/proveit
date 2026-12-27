@@ -17,13 +17,23 @@ requested project and never install from the target project's own scripts.
 
 1. Inspect existing instructions, task scripts, manifests, remotes, CI,
    tests and hooks. Read instruction bodies and infer equivalent roles.
-   Write any needed bindings as described below before generating defaults.
+   BEFORE invoking setup, init, feature or sync, enumerate all existing rule
+   and skill sources (including hidden .agents and .claude directories).
+   Compare each body with scripts/lifecycle.py. For every role choose reuse
+   by name, bind an equivalent source, or generate a missing role. Write all
+   mappings to .harness/bindings.json now. Running setup first can leave
+   redundant default skills even after correcting the mapping.
 2. Run `python3 -I "<skill-directory>/scripts/harness.py" setup --root .`.
    This creates or upgrades the project and rechecks convergence. It enables
    the generated pre-push hook in a free default Git hook location.
 3. Handle every agent follow-up yourself. Integrate existing launchers,
    mirror commands, custom checks and hooks without dropping prior behavior.
-   Link the workflow from the project's entry point. Connect approved test
+   Link the workflow from the project's entry point. Route ordinary feature
+   requests there to the bound implement-feature skill. Keep local procedures
+   and fill gaps using the stage contracts through review and authorized PR/MR.
+   Compare final sources to the initial inventory. For each mapped role ensure
+   no redundant default was created. If setup preceded binding, repeat on a
+   clean copy with bindings first. Preserve user-authored files. Connect approved test
    commands to profile gates and CI. If only drift checks exist, create
    a project test job for the detected provider with the required runtime,
    locked dependencies and `python3 -I .harness/tools/gates.py test`.
