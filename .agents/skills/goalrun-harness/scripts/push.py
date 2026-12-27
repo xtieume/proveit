@@ -1,7 +1,6 @@
 """Read Git pre-push updates, verify HEAD feature coverage and run selected checks."""
 import argparse
 import os
-from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import re
@@ -11,6 +10,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gates import plan, strings
+from description import covers
 
 
 def git(*args):
@@ -20,20 +20,6 @@ def git(*args):
 def clean(sha):
     if sha != git("rev-parse", "HEAD").strip() or git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("push must match clean HEAD")
-
-
-def covers(path, pattern):
-    # Match wildcards within a single component and ** across components.
-    parts = path.split("/")
-    positions = {0}
-    for token in pattern.split("/"):
-        if not positions:
-            return False
-        if token == "**":
-            positions = set(range(min(positions), len(parts) + 1))
-        else:
-            positions = {i+1 for i in positions if i < len(parts) and fnmatchcase(parts[i], token)}
-    return len(parts) in positions
 
 
 def requirements(profile, remote, new_remote):

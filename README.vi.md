@@ -201,7 +201,7 @@ Mỗi tên link tới `SKILL.md` của nó — đó là tài liệu tham chiếu
 
 | Skill | Làm gì | Kích hoạt |
 | ----- | ------ | --------- |
-| [`goalrun-harness`](.agents/skills/goalrun-harness/SKILL.md) | Khởi tạo và cập nhật khung kiểm thử, mỗi tính năng một thư mục. Kèm biểu mẫu và kiểm tra tự động cho GitHub và GitLab | "thiết lập khung kiểm thử cho dự án này" |
+| [`goalrun-harness`](.agents/skills/goalrun-harness/SKILL.md) | Thiết lập thư mục tính năng, quy tắc và kỹ năng từ lập kế hoạch, kiểm thử đến mở đề nghị hợp nhất và phát hành trên GitHub hoặc GitLab | "thiết lập khung kiểm thử cho dự án này" |
 | 🎯 [`goalrun`](.agents/skills/goalrun/SKILL.md) | Biến một mục tiêu thành ledger các check, giao từng phase cho subagent độc lập build, và không báo xong khi script chưa exit 0. Cũng kiểm tra lại việc người khác đã báo xong | "làm X, chạy tới khi xong", "cái này xong thật chưa?" |
 | ✍️ [`normalize`](.agents/skills/normalize/SKILL.md) | Viết lại một prompt đời thường lan man thành prompt kỹ thuật gọn — giữ nguyên yêu cầu, chuyển sang dạng mệnh lệnh, nói rõ khi nào hỏi lại và thế nào là xong | "chuẩn hóa prompt này cho /goalrun" |
 

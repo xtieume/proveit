@@ -37,6 +37,54 @@ class HarnessTest(unittest.TestCase):
         self.assertTrue((self.specs / "_template.md").exists())
         self.assertFalse(list(self.specs.glob("F-*")))
 
+    def test_full_lifecycle(self):
+        self.put("api/go.mod", "module sample")
+        self.put("core/pyproject.toml")
+        self.cli("init", "--platform", "both")
+        data = json.loads(self.profile.read_bytes())
+        self.assertEqual(len(data["workflow"]["rules"]), 9)
+        self.assertEqual(set(data["workflow"]["skills"]), {
+            "create-feature", "plan-feature", "implement-feature", "write-tests",
+            "verify-feature", "review-code", "fix-review", "open-pr", "monitor-ci",
+            "release", "maintain-harness"})
+        guide = self.root / ".harness/workflow.md"
+        for role, entry in data["skills"].items():
+            text = (self.root / entry["path"]).read_text()
+            for heading in ("Inputs", "Procedure", "Handoff", "On failure"):
+                self.assertIn("## " + heading, text)
+            self.assertIn(entry["path"], guide.read_text())
+        self.assertIn("core", guide.read_text())
+        self.assertIn("api", guide.read_text())
+        self.assertIn("15", (self.root / data["skills"]["open-pr"]["path"]).read_text())
+        self.cli("sync", "--check")
+        guide.write_text("local work")
+        self.cli("sync", code=2)
+        self.assertEqual(guide.read_text(), "local work")
+
+    def test_existing_workflow(self):
+        verify = self.put(".claude/skills/project-check/SKILL.md", "local verification")
+        self.put(".claude/rules/custom.md", "project rules")
+        self.put(".harness/bindings.json", json.dumps({"skills": {"verify-feature": "project-check"}}))
+        self.cli("feature", "--title", "Audit")
+        data = json.loads(self.profile.read_bytes())
+        self.assertNotIn("verify-feature", data["skills"])
+        self.assertIn("project-check", data["features"]["F-0001"]["skills"])
+        self.assertEqual(verify.read_text(), "local verification")
+        pr = self.root / ".claude/skills/open-pr/SKILL.md"
+        pr.write_text("local procedure")
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        self.cli("sync", "--check")
+        self.assertEqual(pr.read_text(), "local procedure")
+        verify.unlink()
+        self.cli("sync", code=2)
+        self.assertFalse(verify.exists())
+
+    def test_unknown_binding(self):
+        self.put(".harness/bindings.json", '{"skills":{"unknown":"other"}}')
+        self.cli("init", code=2)
+        self.assertFalse(self.profile.exists())
+
     def test_polyglot_and_drift(self):
         for name in ["api/go.mod", "app/pubspec.yaml", "test/Tests.csproj", "core/pyproject.toml",
                      "node_modules/ignore/go.mod"]:
@@ -153,7 +201,7 @@ class HarnessTest(unittest.TestCase):
         self.cli("feature", "--title", "Inventory")
         item = json.loads(self.profile.read_bytes())["features"]["F-0001"]
         self.assertIn("verify-feature", item["skills"])
-        self.assertIn("verification", item["rules"])
+        self.assertIn("06-code-review", item["rules"])
         file = self.root / ".harness/features/F-0001/feature.json"
         data = json.loads(file.read_bytes())
         data["skills"] = ["absent"]

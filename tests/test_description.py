@@ -14,6 +14,13 @@ spec.loader.exec_module(check)
 
 
 class Description(unittest.TestCase):
+    def test_shared_scope(self):
+        self.assertTrue(check.covers("docs/file.md", "docs/*"))
+        for pattern in ("docs/*", "docs/", "docs/*.md"):
+            self.assertFalse(check.covers("docs/specs/id/file.md", pattern))
+        self.assertTrue(check.covers("docs/specs/id/file.md", "docs/**"))
+        self.assertTrue(check.covers("docs/file.md", "docs/**/*.md"))
+
     def test_sections(self):
         template = (ROOT / ".github/PULL_REQUEST_TEMPLATE.md").read_text()
         self.assertEqual(len(check.errors(template)), 15)

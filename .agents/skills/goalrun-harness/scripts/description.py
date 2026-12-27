@@ -88,6 +88,20 @@ def allowed_paths(key, revision):
     return paths
 
 
+def covers(path, pattern):
+    # Match wildcards within a single component and ** across components.
+    parts = path.split("/")
+    positions = {0}
+    for token in pattern.split("/"):
+        if not positions:
+            return False
+        if token == "**":
+            positions = set(range(min(positions), len(parts) + 1))
+        else:
+            positions = {i+1 for i in positions if i < len(parts) and fnmatchcase(parts[i], token)}
+    return len(parts) in positions
+
+
 def verify_features(body, base):
     paths = [p for key, revision in references(body).items() for p in allowed_paths(key, revision)]
     if base is None:
@@ -97,7 +111,7 @@ def verify_features(body, base):
     changed = subprocess.check_output(["git", "diff", "--name-only", "-z", "--no-renames",
                                        f"{base}...HEAD", "--"])
     extra = [name for name in os.fsdecode(changed).split("\0") if name and not any(
-        fnmatchcase(name, p + ("*" if p.endswith("/") else "")) for p in paths)]
+        covers(name, p) for p in paths)]
     if extra:
         raise ValueError(f"Changed files outside declared features: {extra!r}")
 

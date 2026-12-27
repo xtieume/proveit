@@ -1,44 +1,129 @@
-"""Discover source instructions, ignoring generated mirrors and symlinks."""
+"""Discover project instructions and fill missing lifecycle roles."""
+import json
+from pathlib import Path
 import re
+import runpy
 
 
-def catalog(root, changes, local, digest):
-    result = {}
-    for kind, pattern, name, fallback in (
-        ("rules", "*.md", "verification.md", """---
-description: Evidence and review requirements for each feature.
----
-Link each change to a feature and revision. Run its required checks, keep
-failure evidence and verify the restored result. Do not waive missing checks.
-"""),
-        ("skills", "*/SKILL.md", "verify-feature/SKILL.md", """---
-name: verify-feature
-description: Use when checking a feature before delivery.
----
-Read the feature record and its linked spec. Follow the rules listed in the
-project index. Run required checks, then scripts/harness verify with a prepared
-adapter. Report the tested revision, observed outcomes and unverified cases.
-""")):
-        entries = {}
-        for host in (".claude", ".agents"):
-            directory = root / host / kind
-            if directory.is_symlink() or directory.parent.is_symlink():
+def sources(root, kind, pattern):
+    entries = {}
+    for host in (".claude", ".agents"):
+        directory = root / host / kind
+        if directory.is_symlink() or directory.parent.is_symlink():
+            continue
+        for path in sorted(directory.glob(pattern)):
+            if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
                 continue
-            for path in sorted(directory.glob(pattern)):
-                if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
-                    continue
-                key = path.parent.name if kind == "skills" else path.stem
-                entries.setdefault(key, (path, path.read_bytes()))
-        if not entries:
-            path = local(root, ".agents/"+kind+"/"+name)
-            changes[path] = fallback.encode()
-            entries[path.parent.name if kind == "skills" else path.stem] = (path, changes[path])
+            key = path.parent.name if kind == "skills" else path.stem
+            entries.setdefault(key, (path, path.read_bytes()))
+    return entries
+
+
+def defaults(rules, stages):
+    result = {"rules": {}, "skills": {}}
+    for key, (title, text) in rules.items():
+        result["rules"][key] = f"---\ndescription: {title}\n---\n# {title}\n\n{text}\n"
+    for key, trigger, action, output, failure in stages:
+        steps = "\n".join(f"{number}. {sentence}" for number, sentence in
+                          enumerate(re.split(r"(?<=\.) (?=[A-Z])", action), 1))
+        result["skills"][key] = (
+            f"---\nname: {key}\ndescription: {trigger}.\n---\n# {trigger}\n\n"
+            "## Inputs\n\nRead .harness/workflow.md, applicable project rules and the current request. "
+            "For existing features read feature.json and its linked spec. Use .harness/profile.json "
+            "for module checks and provider policy.\n\n"
+            f"## Procedure\n\n{steps}\n\n## Handoff\n\n{output}\n\n## On failure\n\n{failure}\n")
+    return result
+
+
+def catalog(root, changes, local, digest, old, mapping):
+    definitions = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))
+    stages = definitions["STAGES"]
+    templates = defaults(definitions["RULES"], stages)
+    config = local(root, ".harness/bindings.json")
+    bindings = json.loads(config.read_bytes()) if config.exists() else {}
+    if not isinstance(bindings, dict) or bindings.keys() - templates.keys():
+        raise ValueError("bindings.json accepts only skills and rules")
+    if not config.exists() and old.get("bindings"):
+        raise ValueError("restore missing .harness/bindings.json")
+    result = {"bindings": bindings, "workflow": {}, "scaffolds": {}}
+    lines = ["# Project workflow", "", "Use the current feature revision and matching path rules. "
+             "Check profile commands in their declared module before running them. "
+             "Fixes return to verification and review. Release requires separate authorization. "
+             "Run maintenance whenever project inputs change.", "",
+             f"Provider: {mapping['platform']}. See [profile](profile.json).", "", "## Modules", ""]
+    for module in mapping["modules"]:
+        lines.append(f"- {module['language']} in `{module['cwd']}` via `{module['manifest']}`")
+    if not mapping["modules"]:
+        lines.append("No module detected. Configure a runner before claiming verification.")
+    profile_path = local(root, ".harness/profile.json")
+    profile = json.loads(changes[profile_path] if profile_path in changes else profile_path.read_bytes())
+    lines.extend(["", "## Check plan", "", "Preview a configured stage with "
+                  "`python3 -I .harness/tools/gates.py STAGE --plan`. Run each applicable check "
+                  "from its declared working directory. A plan alone is not evidence.", ""])
+    for stage, checks in sorted(profile.get("gates", {}).items()):
+        lines.append(f"- `{stage}` — " + ", ".join(f"`{name}`" for name in checks))
+    lines.append(f"- `verify` — `{profile.get('verification', {}).get('adapter', 'configure adapter before verification')}`")
+    for kind, pattern in (("rules", "*.md"), ("skills", "*/SKILL.md")):
+        entries = sources(root, kind, pattern)
+        overrides = bindings.get(kind, {})
+        if not isinstance(overrides, dict) or overrides.keys() - templates[kind].keys():
+            raise ValueError(f"unknown {kind} role in bindings.json")
+        host = ".claude" if any(p.relative_to(root).parts[0] == ".claude" for p, _ in entries.values()) else ".agents"
+        routes = result["workflow"][kind] = {}
+        lines.extend(["", "## " + kind.title(), ""])
+        for role, text in templates[kind].items():
+            key = overrides.get(role, role)
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", key):
+                raise ValueError(f"invalid binding for {role}")
+            if key not in entries:
+                if key != role or key in old.get(kind, {}):
+                    raise ValueError(f"restore missing {kind} source: {key}")
+                name = key + (".md" if kind == "rules" else "/SKILL.md")
+                path = local(root, f"{host}/{kind}/{name}")
+                if path.exists():
+                    raise ValueError(f"occupied instruction path: {path}")
+                entries[key] = (path, text.encode())
+                changes[path] = text.encode()
+            path, raw = entries[key]
+            rel = path.relative_to(root).as_posix()
+            if not raw.strip():
+                raise ValueError(f"empty {kind} source: {key}")
+            if key == role and (path in changes or digest(raw) == old.get("scaffolds", {}).get(rel)):
+                if raw != text.encode():
+                    changes[path] = raw = text.encode()
+                    entries[key] = (path, raw)
+                result["scaffolds"][rel] = digest(raw)
+            routes[role] = key
+            lines.append(f"- {role} · [{key}](../{rel})")
+        extra = sorted(set(entries) - set(routes.values()))
+        if extra:
+            lines.extend(["", "Additional project instructions (apply by scope)", ""])
+            for key in extra:
+                rel = entries[key][0].relative_to(root).as_posix()
+                lines.append(f"- [{key}](../{rel})")
         result[kind] = {}
         for key, (path, raw) in entries.items():
             front = raw.decode("utf8").partition("\n---\n")[0]
             description = re.search(r"^description: (.+)$", front, re.M)
             patterns = re.findall(r"""^  - ["']?([^"'\n]+)["']?$""", front.partition("paths:")[2], re.M)
-            result[kind][key] = {"path":path.relative_to(root).as_posix(),
-                                 "description":description[1] if description else key,
-                                 "paths":patterns, "sha256":digest(raw)}
+            result[kind][key] = {"path": path.relative_to(root).as_posix(),
+                                 "description": description[1] if description else key,
+                                 "paths": patterns, "sha256": digest(raw)}
+    lines.extend(["", "## Stage contracts", "", "Start with creation or reuse, then plan, implement, "
+                  "test, verify and review. On approval proceed to open-pr and monitor-ci. "
+                  "Use fix-review only for findings and repeat from verification. "
+                  "Maintenance can run at any stage. Project instructions take precedence."])
+    for role, trigger, action, output, failure in stages:
+        name = result["workflow"]["skills"][role]
+        source = result["skills"][name]["path"]
+        lines.extend(["", f"### {role} · {trigger}", "", f"Follow [{name}](../{source})."])
+        if source in result["scaffolds"]:
+            lines.extend(["", f"Deliver: {output}", "", failure])
+    guide = local(root, ".harness/workflow.md")
+    raw = ("\n".join(lines) + "\n").encode()
+    if not guide.exists() or guide.read_bytes() != raw:
+        if guide.exists() and digest(guide.read_bytes()) != old.get("workflow_sha256"):
+            raise ValueError("preserve and reconcile manual workflow.md edits")
+        changes[guide] = raw
+    result["workflow_sha256"] = digest(raw)
     return result

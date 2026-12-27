@@ -1,6 +1,6 @@
 ---
 name: goalrun-harness
-description: Use when asked to bootstrap or refresh a project's test harness, connect existing runners across languages, or scaffold a feature folder with a versioned spec. Handles empty projects, mixed-language repositories, and existing verification profiles.
+description: Use when asked to set up development rules and lifecycle skills, bootstrap or refresh a project's test harness, connect existing runners across languages, or scaffold a feature folder with a versioned spec. Handles empty projects, mixed-language repositories, and existing verification profiles.
 ---
 
 # Goalrun Harness
@@ -158,3 +158,25 @@ commit date or a fresh checkout. Keep undated legacy notes until confirmed.
 Run sync after adding evidence. Indexed paths are retained across revisions.
 Restore missing files before syncing. Only rename legacy notes before their
 first sync. Keep indexed originals when adding new notes.
+
+## Install the development lifecycle
+
+Read each source rule and skill body, including its trigger, commands, output
+and recovery actions. Compare project hooks and provider checks with the roles
+in scripts/lifecycle.py. Exact role names are reused automatically. For a
+different name that covers the same work, write project-owned
+`.harness/bindings.json` before the first sync, for example
+`{"skills":{"implement-feature":"implement-extension-change","verify-feature":"verify-worktrans"}}`.
+Use the same role-to-source mapping under `rules` for equivalent rules.
+Do not map by a keyword alone. Preserve specialist skills and source mirrors.
+
+Run sync and inspect `.harness/workflow.md`. Confirm the module checks,
+nine rule roles and eleven stage links, including `open-pr`. Link the guide
+from existing agent instructions when the project owns its entry point.
+Run the project's mirror generator if applicable. Update feature scope and
+revision for changed requirements. Run lint twice around a no-op sync.
+Check that deleting a bound skill fails in an isolated copy. Use the guide
+to hand off between stages. Only run authorized external operations.
+Refresh after a change to the stack, review policy, checks or provider.
+Generated defaults update while unchanged. Edits transfer ownership to the
+project. Edit bindings and sources rather than the derived guide or index.

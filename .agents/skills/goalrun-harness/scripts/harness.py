@@ -275,7 +275,7 @@ def install(root, args, old, changes):
         files = {name: base / name for name in (
             "AGENTS.md", "scripts/harness", ".githooks/pre-push", ".harness/tools/LICENSE")}
         files[".harness/tools/harness.py"] = source
-        for module in ("policy", "catalog", "gates", "features", "push", "evidence"):
+        for module in ("policy", "catalog", "gates", "features", "push", "evidence", "lifecycle"):
             files[f".harness/tools/{module}.py"] = source.with_name(module+".py")
         files[".harness/profile.schema.json"] = base / ".harness/profile.schema.json"
         files[".harness/tools/description.py"] = source.with_name("description.py")
@@ -394,7 +394,7 @@ def reconcile(root, args):
     mapping = prepare_profile(root, old, changes, installed["platform"])
     mapping.update(installed)
     catalog = runpy.run_path(str(Path(__file__).with_name("catalog.py")))
-    mapping.update(catalog["catalog"](root, changes, local, digest))
+    mapping.update(catalog["catalog"](root, changes, local, digest, old, mapping))
     if args.action == "feature":
         path, raw = new_spec(specs, ids, args, template.read_text(encoding="utf8") if template.exists() else TEMPLATE)
         changes[path] = raw
@@ -407,7 +407,9 @@ def reconcile(root, args):
             refs = record.get(kind, sorted(mapping[kind]))
             if not isinstance(refs, list) or not refs or set(refs) - mapping[kind].keys():
                 raise ValueError(f"{key}: missing or unknown {kind}")
-            item[kind] = {name: mapping[kind][name]["sha256"] for name in refs}
+            # Stage dependencies supplement the feature's project-specific links.
+            applicable = set(refs).union(mapping["workflow"][kind].values())
+            item[kind] = {name: mapping[kind][name]["sha256"] for name in sorted(applicable)}
     if old and mapping != old:
         print("Verification inputs changed. Recheck affected requirements before whole-ledger verification.")
     mapping["generated_sha256"] = digest(encode(mapping))

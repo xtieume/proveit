@@ -202,7 +202,7 @@ Each name links to its `SKILL.md`, which is the reference for that skill — tri
 
 | Skill | Does | Trigger |
 | ----- | ---- | ------- |
-| [`goalrun-harness`](.agents/skills/goalrun-harness/SKILL.md) | Bootstrap or refresh project checks, feature folders and GitHub or GitLab automation | "set up this project for Goalrun" |
+| [`goalrun-harness`](.agents/skills/goalrun-harness/SKILL.md) | Set up feature folders, rules and skills from planning through open-pr, CI and release on GitHub or GitLab | "set up this project for Goalrun" |
 | 🎯 [`goalrun`](.agents/skills/goalrun/SKILL.md) | Turns a goal into a ledger of checks, builds each phase through an independent subagent, and will not say done until the script exits 0. Also audits work someone else called finished | "build X and don't stop until it's done", "is this actually done?" |
 | ✍️ [`normalize`](.agents/skills/normalize/SKILL.md) | Rewrites a rambling everyday prompt into a compact engineering prompt — same requirements, imperative form, explicit escalation and done criteria | "rewrite this prompt for /goalrun" |
 
