@@ -1,5 +1,6 @@
 """Read Git pre-push updates, verify HEAD feature coverage and run selected checks."""
 import argparse
+import os
 from fnmatch import fnmatchcase
 import json
 from pathlib import Path
@@ -84,9 +85,12 @@ def main(remote):
     if ids:
         profile["gates"]["push-selection"] = list(dict.fromkeys(ids))
         args = argparse.Namespace(stage="push-selection", changed=None, extra=[])
+        # Nested test repositories must not inherit the hook's Git directory.
+        local_vars = set(git("rev-parse", "--local-env-vars").splitlines())
+        env = {k: v for k, v in os.environ.items() if k not in local_vars}
         for name, argv, cwd, timeout in plan(profile, args):
             print(f"pre-push: {name}", file=sys.stderr)
-            subprocess.run(argv, cwd=cwd, timeout=timeout, check=True, stdin=subprocess.DEVNULL)
+            subprocess.run(argv, cwd=cwd, timeout=timeout, env=env, check=True, stdin=subprocess.DEVNULL)
     clean(updates[0][0])
 
 

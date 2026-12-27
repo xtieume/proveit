@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -24,7 +25,7 @@ class Push(unittest.TestCase):
         (self.root / '.harness/profile.json').write_text(json.dumps({
             'branches': {'base': 'stable', 'protected': ['stable']},
             'gates': {'pre-push': ['sample']},
-            'checks': {'sample': {'argv': [sys.executable, '-c', 'print("once")']}}
+            'checks': {'sample': {'argv': [sys.executable, '-c', 'import os; assert "GIT_DIR" not in os.environ; print("once")']}}
         }))
         (self.root / 'src').mkdir()
         self.git('add', '.')
@@ -40,7 +41,7 @@ class Push(unittest.TestCase):
     def push(self, ok, branch='demo', sha=None):
         line = f"HEAD {sha or self.git('rev-parse', 'HEAD')} refs/heads/{branch} {'0'*40}\n"
         p = subprocess.run([sys.executable, '-I', PUSH, 'origin'], input=line, text=True,
-                           cwd=self.root, capture_output=True)
+                           cwd=self.root, capture_output=True, env={**os.environ, "GIT_DIR": str(self.root / ".git")})
         self.assertEqual(p.returncode == 0, ok, p.stderr)
         return p
 
