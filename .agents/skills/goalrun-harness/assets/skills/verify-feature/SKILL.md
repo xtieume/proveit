@@ -10,7 +10,13 @@ Read .harness/workflow.md, applicable project rules and the current request. For
 
 ## Procedure
 
+For delivery require a clean index and worktree. Record git rev-parse HEAD outside the checkout. Keep project checks such as screenshot inspection. Check push approval after review and before push.
+
 Run ./scripts/harness lint and ./scripts/harness gate test. Run all additional required checks in their declared directories. Reject zero matches, unexpected skips and failed checks. Use the adapter selected by the profile. For a custom adapter follow its proof contract.
+
+For a custom adapter run ./scripts/harness verify and require its documented success evidence. Skip the Goalrun instructions below unless the adapter uses Goalrun.
+
+### Goalrun
 
 For Goalrun reuse the owned session from define-feature. For a new shell inspect the named run and follow its ownership protocol. Map every requirement in reqs.txt to reviewed checks and isolated reversible faults. Use a private JSON array outside the checkout. Example for the Login implementation only:
 
@@ -37,7 +43,7 @@ python3 "$GOALRUN" --run "$GOALRUN_RUN" --token "$GOALRUN_TOKEN" --verify
 python3 "$GOALRUN" inspect "$GOALRUN_RUN"
 ```
 
-Require whole-run exit 0, last_proof.whole_ledger_verified true and proof_stale false. A subset or an earlier revision cannot authorize delivery. Record sanitized results under the matching evidence revision. Recheck after changes. Route failures to write-tests or implementation. On success continue to review-code. Before handing control to another owner release the session:
+Require whole-run exit 0, last_proof.whole_ledger_verified true and proof_stale false. A subset or an earlier revision cannot authorize delivery. Before handing control to another owner release the session:
 
 ```sh
 python3 "$GOALRUN" release "$GOALRUN_RUN" --token "$GOALRUN_TOKEN" --note "Review current evidence and resume at review-code"
@@ -45,6 +51,10 @@ unset GOALRUN_TOKEN
 ```
 
 Use the real next step in the note, including unresolved failures.
+
+### All adapters
+
+Record sanitized results by revision outside the tracked tree. Compare HEAD with the recorded SHA and confirm a clean index and worktree before review-code. Any new commit, including tracked reports or an empty commit, requires fresh verification and renewed approval.
 
 ## Handoff
 

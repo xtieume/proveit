@@ -33,11 +33,14 @@ def sync_agents(root, kind, entries, routes, templates, profile, mapping, old, r
                          f"Configured gates: {gates}.\n"
                          "Read `.harness/workflow.md` for sequencing and `.harness/profile.json` "
                          "for commands. Preserve project-specific requirements.\n").encode() + END
-        if kind == "skills" and routes.get("implement-feature") == key:
-            procedure = templates["implement-feature"].split("\n---\n", 1)[-1].strip().encode()
+        for role in ("implement-feature", "verify-feature"):
+            if kind != "skills" or routes.get(role) != key:
+                continue
+            procedure = templates[role].split("\n---\n", 1)[-1].strip().encode()
             if START in procedure or END in procedure:
                 raise ValueError(f"nested instruction markers: {rel}")
             block = block[:-len(END)] + b"\n" + procedure + b"\n" + END
+            break  # Implementation already includes the verification procedure.
         updated = before + block + (after if found else b"\n")
         managed[rel] = digest(block)
         if digest(updated) != digest(raw):
