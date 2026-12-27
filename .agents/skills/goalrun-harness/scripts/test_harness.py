@@ -99,6 +99,56 @@ class HarnessTest(unittest.TestCase):
         self.cli("sync")
         self.assertIn("tests/ui.test.cjs", profile.read_text())
 
+    def test_feature_registry(self):
+        self.cli("feature", "--title", "Reserve")
+        record = self.root / ".harness/features/F-0001/feature.json"
+        data = json.loads(record.read_bytes())
+        self.assertEqual(data["acceptance"], ["REQ-0001-01"])
+        self.assertEqual(data["behavior"], "Reserve")
+        self.assertEqual(data["spec"], "docs/specs/F-0001/spec.md")
+        data["behavior"] = "custom"
+        record.write_text(json.dumps(data))
+        spec = self.root / data["spec"]
+        spec.write_text(spec.read_text().replace("revision: 1", "revision: 2")
+                        .replace("REQ-0001-01", "REQ-0001-02"))
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        data = json.loads(record.read_bytes())
+        self.assertEqual(data["behavior"], "custom")
+        self.assertEqual(data["revision"], 2)
+        self.assertEqual(data["acceptance"], ["REQ-0001-02"])
+        for field, value in (("spec", "../wrong"), ("required_checks", ["missing"]),
+                             ("dependencies", ["F-0002"]), ("dependencies", ["F-0001"]),
+                             ("acceptance", ["REQ-0001-03"]), ("revision", 3)):
+            record.write_text(json.dumps({**data, field: value}))
+            self.cli("sync", code=2)
+        record.write_text(json.dumps(data))
+        self.cli("feature", "--title", "Cancel")
+        self.cli("sync", "--check")
+        self.put(".harness/features/F-0003/feature.json", "{}")
+        self.cli("sync", code=2)
+
+    def test_registry_dependencies_and_front_matter(self):
+        self.put(".harness/profile.json", '{"checks":{"api":{"argv":["test"]}}}')
+        self.cli("feature", "--title", "Hold")
+        self.cli("feature", "--title", "Capture")
+        folder = self.root / ".harness/features"
+        first = folder / "F-0001/feature.json"
+        second = folder / "F-0002/feature.json"
+        spec = self.specs / "F-0002/spec.md"
+        spec.write_text(spec.read_text().replace("revision: 1", "revision: 2")
+                        .replace("required_checks: []", "required_checks: [api]")
+                        .replace("allowed_paths: []", "allowed_paths:\n  - src/**")
+                        .replace("risk: low", "risk: medium\ndependencies: [F-0001]"))
+        self.cli("sync")
+        entry = json.loads(second.read_bytes())
+        self.assertEqual(entry["allowed_paths"], ["src/**"])
+        self.assertEqual(entry["required_checks"], ["api"])
+        self.assertEqual(entry["risk"], "medium")
+        self.assertEqual(entry["dependencies"], ["F-0001"])
+        first.write_text(json.dumps({**json.loads(first.read_bytes()), "dependencies": ["F-0002"]}))
+        self.assertIn("cycle", self.cli("sync", code=2))
+
     def test_manual(self):
         self.cli("init")
         self.profile.write_text('{"edited":true}')

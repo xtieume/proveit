@@ -117,3 +117,19 @@ without this opt-in stay untouched. Add project-specific commands as named
 checks with cwd, argv and timeout. Review candidate commands before execution.
 For custom launchers, connect lint and verification without replacing existing
 gates. Reconcile existing provider templates with the 15 required headings.
+
+## Apply the project policy
+
+Read the actual rule and skill bodies, hooks, CI and release jobs first.
+Populate the profile with approved project commands and scope, including
+ci_areas, dependencies (changed area to affected areas), gates, release stages,
+branch policy and protected files. Use the same named gates locally and in CI
+via python3 -I .harness/tools/gates.py STAGE. Keep privileged publication in
+the trusted provider job. Preview commands with --plan. Test drift and failures.
+The generated index inventories rules and skills. Reuse the project's source
+and check mirrors. Feature records in .harness/features/F-NNNN/feature.json
+link specs to allowed paths, dependencies and required checks. Review each link.
+For every push include Feature: F-0001 r3 (actual ID and revision) as a commit
+trailer and F-0001 r3 under Feature and revision in the change description.
+Preserve existing approval hooks and integrate .harness/tools/push.py with
+Git's pre-push stdin and remote name. Check full history for scope comparisons.

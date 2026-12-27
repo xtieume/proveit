@@ -1,0 +1,36 @@
+{
+  "acceptance": [
+    "REQ-0001-01",
+    "REQ-0001-02",
+    "REQ-0001-03",
+    "REQ-0001-04",
+    "REQ-0001-05",
+    "REQ-0001-06",
+    "REQ-0001-07"
+  ],
+  "allowed_paths": [
+    ".agents/skills/goalrun/**",
+    ".agents/skills/goalrun-harness/**",
+    ".agents/skills/testcase/**",
+    ".agents/skills/docs-review/**",
+    ".github/**",
+    ".gitlab/**",
+    ".muse-plugin/plugin.json",
+    ".harness/features/F-0001/**",
+    "docs/specs/F-0001/**",
+    "docs/examples/booking/**",
+    "docs/examples/stock/**",
+    "tests/**",
+    "templates/proveit",
+    "AGENTS.md",
+    "README.md",
+    "README.vi.md"
+  ],
+  "behavior": "Bootstrap portable project checks and verify bounded behavior",
+  "dependencies": [],
+  "id": "F-0001",
+  "required_checks": [],
+  "revision": 1,
+  "risk": "high",
+  "spec": "docs/specs/F-0001/spec.md"
+}

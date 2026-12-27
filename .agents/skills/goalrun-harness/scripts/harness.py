@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -209,12 +210,18 @@ def index_features(root, specs, ids, previous, changes):
             raise ValueError(f"{key}: duplicate or mismatched requirements")
         item = {"revision": int(rev[1]), "spec": digest(raw), "requirements": reqs}
         before = previous.get(key)
-        if before and item != before and item["revision"] <= before["revision"]:
+        if before and any(before.get(k) != v for k, v in item.items()) and item["revision"] <= before["revision"]:
             raise ValueError(f"{key}: increment revision before syncing changed spec")
         result[key] = item
     missing = sorted(previous.keys() - result.keys())
     if missing:
         raise ValueError(f"feature removal needs explicit reconciliation: {missing}")
+    import runpy
+    profile = local(root, ".harness/profile.json")
+    config = json.loads(changes[profile] if profile in changes else profile.read_bytes())
+    checks = set(config.get("checks", {})) | set(config.get("verification", {}).get("runners", {}))
+    registry = runpy.run_path(str(Path(__file__).with_name("features.py")))
+    registry["reconcile_features"](root, specs, result, previous, changes, checks, local, encode, digest)
     return result
 
 
@@ -268,6 +275,9 @@ def install(root, args, old, changes):
         files = {name: base / name for name in (
             "AGENTS.md", "scripts/harness", ".githooks/pre-push", ".harness/tools/LICENSE")}
         files[".harness/tools/harness.py"] = source
+        for module in ("policy", "catalog", "gates", "features", "push"):
+            files[f".harness/tools/{module}.py"] = source.with_name(module+".py")
+        files[".harness/profile.schema.json"] = base / ".harness/profile.schema.json"
         files[".harness/tools/description.py"] = source.with_name("description.py")
         files[".harness/tools/check.py"] = source.with_name("check.py")
         if platform in ("github", "both"):
@@ -325,7 +335,7 @@ def install(root, args, old, changes):
     return {"platform": platform, "managed": managed}
 
 
-def prepare_profile(root, old, changes):
+def prepare_profile(root, old, changes, platform):
     path = local(root, ".harness/profile.json")
     if path.exists():
         profile = json.loads(path.read_bytes())
@@ -346,6 +356,8 @@ def prepare_profile(root, old, changes):
             if name not in checks:
                 checks[name] = {"cwd": module["cwd"], "argv": argv, "timeout": 300}
                 generated[name] = digest(encode(checks[name]))
+    policy = runpy.run_path(str(Path(__file__).with_name("policy.py")))
+    profile = policy["prepare"](profile, platform, discover(root)["modules"], old)
     raw = encode(profile)
     if path.exists() and profile == json.loads(path.read_bytes()):
         raw = path.read_bytes()
@@ -378,8 +390,11 @@ def reconcile(root, args):
         stamp = old.pop("generated_sha256", None)
         if old.get("schema") != 1 or stamp != digest(encode(old)):
             raise ValueError("manual changes or incompatible .harness/index.json; preserve and reconcile")
-    mapping = prepare_profile(root, old, changes)
-    mapping.update(install(root, args, old, changes))
+    installed = install(root, args, old, changes)
+    mapping = prepare_profile(root, old, changes, installed["platform"])
+    mapping.update(installed)
+    catalog = runpy.run_path(str(Path(__file__).with_name("catalog.py")))
+    mapping.update(catalog["catalog"](root, changes, local, digest))
     if args.action == "feature":
         path, raw = new_spec(specs, ids, args, template.read_text(encoding="utf8") if template.exists() else TEMPLATE)
         changes[path] = raw

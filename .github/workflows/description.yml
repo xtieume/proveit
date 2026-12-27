@@ -13,5 +13,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - run: python3 -I .agents/skills/goalrun-harness/scripts/description.py

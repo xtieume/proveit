@@ -1,0 +1,74 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PUSH = Path(__file__).resolve().parents[1] / '.agents/skills/goalrun-harness/scripts/push.py'
+
+
+class Push(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.git('init', '-q')
+        self.git('config', 'user.name', 'Test')
+        self.git('config', 'user.email', 'test@example.invalid')
+        self.git('config', 'commit.gpgsign', 'false')
+        self.record = self.root / '.harness/features/F-0001/feature.json'
+        self.record.parent.mkdir(parents=True)
+        self.record.write_text(json.dumps(dict(id="F-0001", revision=2, allowed_paths=["src/**"],
+                                               required_checks=["sample"])))
+        (self.root / '.harness/profile.json').write_text(json.dumps({
+            'branches': {'base': 'stable', 'protected': ['stable']},
+            'gates': {'pre-push': ['sample']},
+            'checks': {'sample': {'argv': [sys.executable, '-c', 'print("once")']}}
+        }))
+        (self.root / 'src').mkdir()
+        self.git('add', '.')
+        self.git('commit', '-qm', 'base')
+        self.base = self.git('rev-parse', 'HEAD')
+        self.git('update-ref', 'refs/remotes/origin/stable', self.base)
+        (self.root / 'src/demo').write_text('change')
+        self.git('add', '.')
+
+    def git(self, *args):
+        return subprocess.check_output(['git', *args], cwd=self.root, text=True).strip()
+
+    def push(self, ok, branch='demo', sha=None):
+        line = f"HEAD {sha or self.git('rev-parse', 'HEAD')} refs/heads/{branch} {'0'*40}\n"
+        p = subprocess.run([sys.executable, '-I', PUSH, 'origin'], input=line, text=True,
+                           cwd=self.root, capture_output=True)
+        self.assertEqual(p.returncode == 0, ok, p.stderr)
+        return p
+
+    def test_empty_remote_only(self):
+        self.git("commit", "-qm", "bootstrap")
+        self.git("update-ref", "-d", "refs/remotes/origin/stable")
+        with tempfile.TemporaryDirectory() as upstream:
+            self.git("init", "--bare", upstream)
+            self.git("remote", "add", "origin", upstream)
+            self.push(True)
+            self.git("push", upstream, "HEAD:refs/heads/other")
+            self.push(False)
+
+    def test_guards_and_deduplication(self):
+        self.git('commit', '-qm', 'change')
+        self.push(False)
+        self.git('commit', '--amend', '-qm', 'change\n\nFeature: F-0001 r1')
+        self.push(False)
+        self.git('commit', '--amend', '-qm', 'change\n\nFeature: F-0001 r2')
+        self.assertEqual(self.push(True).stdout.count('once'), 1)
+        self.push(False, branch='stable')
+        self.push(False, sha=self.base)
+        (self.root / 'extra').write_text('unrelated')
+        self.push(False)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'more\n\nFeature: F-0001 r2')
+        self.push(False)
+
+
+if __name__ == '__main__':
+    unittest.main()

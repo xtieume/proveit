@@ -8,6 +8,8 @@ proveit-harness:
     - python3 -I .harness/tools/harness.py sync --check --root .
 
 change-description:
+  variables:
+    GIT_DEPTH: "0"
   stage: test
   image: python:3.12-slim
   rules:

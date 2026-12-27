@@ -1,5 +1,80 @@
 {
+  "automation": {
+    "sync_before_delivery": true
+  },
+  "branches": {
+    "base": "main",
+    "protected": [
+      "main"
+    ]
+  },
+  "cases": {
+    "categories": [
+      "Positive",
+      "Negative",
+      "Boundary"
+    ],
+    "dimensions": [
+      "State",
+      "Input",
+      "Display",
+      "Integration"
+    ]
+  },
   "checks": {},
+  "ci": {
+    "platform": "auto",
+    "systems": []
+  },
+  "ci_areas": {
+    "always": [
+      ".harness/**",
+      "scripts/harness",
+      ".github/workflows/**",
+      ".gitlab-ci.yml"
+    ]
+  },
+  "dependencies": {},
   "discovery": "auto",
-  "schema": 1
+  "entry_limits": {},
+  "evidence": {
+    "required": [
+      "revision",
+      "command",
+      "result"
+    ]
+  },
+  "gates": {},
+  "guard": {
+    "protected_files": [
+      ".harness/profile.json",
+      "scripts/harness"
+    ]
+  },
+  "product_paths": [],
+  "project": {
+    "components": [],
+    "name": ""
+  },
+  "release": {},
+  "review": {
+    "required": true
+  },
+  "schema": 2,
+  "skill_lint": {
+    "enabled": false
+  },
+  "specs": {
+    "dir": "docs/specs",
+    "registry": ".harness/features",
+    "template": "docs/specs/_template.md"
+  },
+  "tests": {
+    "roots": [
+      "tests"
+    ]
+  },
+  "verification": {
+    "adapter": ".harness/verify.sh"
+  }
 }

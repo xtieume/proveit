@@ -1,0 +1,107 @@
+"""Execute trusted project checks in profile order, or print their IDs with --plan."""
+import argparse
+from fnmatch import fnmatchcase
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+def strings(value, label):
+    if not isinstance(value, list) or any(not isinstance(s, str) or not s.strip() for s in value):
+        raise ValueError(f"{label} must be a string list")
+    return value
+
+
+def project_path(name):
+    if not isinstance(name, str) or not name.strip() or Path(name).anchor:
+        raise ValueError(f"invalid project path: {name}")
+    path = Path(name).resolve(strict=True)
+    path.relative_to(Path.cwd())
+    return path
+
+
+def affected(profile, changes):
+    areas = profile.get("ci_areas", {})
+    deps = profile.get("dependencies", {})
+    for area, targets in deps.items():
+        if area not in areas or set(strings(targets, area)) - areas.keys():
+            raise ValueError(f"unknown area dependency: {area}")
+    if not changes:
+        return None
+    selected = set()
+    for path in changes:
+        path = path.replace("\\", "/").removeprefix("./")
+        matched = {area for area, patterns in areas.items()
+                   if any(fnmatchcase(path, pat + ("*" if pat.endswith("/") else ""))
+                          for pat in strings(patterns, area))}
+        if not matched or "always" in matched:
+            return None
+        selected.update(matched)
+    pending = list(selected)
+    while pending:
+        for area in deps.get(pending.pop(), []):
+            if area not in selected:
+                selected.add(area)
+                pending.append(area)
+    return selected
+
+
+def plan(profile, args):
+    if args.stage == "verify":
+        adapter = project_path(profile["verification"]["adapter"])
+        if not adapter.is_file() or args.extra:
+            raise ValueError("verify requires a file adapter and no extra arguments")
+        return [("verify", ["sh", adapter.as_posix()], Path.cwd(), None)]
+    stage = profile.get("release", {}).get(args.stage, args.stage) if args.stage in ("version", "package") else args.stage
+    ids = strings(profile["gates"][stage], stage)
+    if not ids or len(set(ids)) != len(ids) or (args.extra and len(ids) != 1):
+        raise ValueError("expected distinct checks and exactly one check for --args")
+    selected = affected(profile, args.changed)
+    commands = []
+    for name in ids:
+        check = profile["checks"][name]
+        cwd = project_path(check.get("cwd", "."))
+        argv = strings(check["argv"], name)
+        timeout = check.get("timeout", 300)
+        areas = set(strings(check.get("areas", []), name))
+        if areas - profile.get("ci_areas", {}).keys():
+            raise ValueError(f"{name}: unknown check area")
+        if not cwd.is_dir() or not argv or type(timeout) is not int or timeout <= 0:
+            raise ValueError(f"{name}: invalid directory, command or timeout")
+        if selected is None or not areas or "always" in areas or areas & selected:
+            commands.append((name, argv + args.extra, cwd, timeout))
+    if not commands:
+        raise ValueError("no checks selected; retry without --changed")
+    return commands
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stage")
+    parser.add_argument("--changed", nargs="+")
+    parser.add_argument("--plan", action="store_true")
+    parser.add_argument("--args", dest="extra", nargs=argparse.REMAINDER, default=[])
+    args = parser.parse_args()
+    try:
+        profile = json.loads(Path(".harness/profile.json").read_bytes())
+        commands = plan(profile, args)
+        if args.plan:
+            print(json.dumps([name for name, *_ in commands]))
+            return 0
+        for name, argv, cwd, timeout in commands:
+            print(f"running {name}", file=sys.stderr)
+            code = subprocess.run(argv, cwd=cwd, timeout=timeout).returncode
+            if code:
+                return code if code > 0 else 128 - code
+        return 0
+    except subprocess.TimeoutExpired:
+        print(f"{name} exceeded {timeout}s", file=sys.stderr)
+        return 124
+    except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError) as exc:
+        print(f"cannot run {args.stage}: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

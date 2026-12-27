@@ -1,0 +1,96 @@
+"""Read Git pre-push updates, verify HEAD feature coverage and run selected checks."""
+import argparse
+from fnmatch import fnmatchcase
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gates import plan, strings
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], stdin=subprocess.DEVNULL).decode("utf8")
+
+
+def clean(sha):
+    if sha != git("rev-parse", "HEAD").strip() or git("status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("push must match clean HEAD")
+
+
+def covers(path, pattern):
+    # Match wildcards within a single component and ** across components.
+    parts = path.split("/")
+    positions = {0}
+    for token in pattern.split("/"):
+        if not positions:
+            return False
+        if token == "**":
+            positions = set(range(min(positions), len(parts) + 1))
+        else:
+            positions = {i+1 for i in positions if i < len(parts) and fnmatchcase(parts[i], token)}
+    return len(parts) in positions
+
+
+def requirements(profile, remote, new_remote):
+    branch = profile["branches"]["base"]
+    ref = "refs/remotes/origin/" + branch
+    if ref not in git("for-each-ref", "--format=%(refname)", ref).splitlines():
+        if new_remote and not git("for-each-ref", "refs/remotes") and not git("ls-remote", "--refs", "--", remote):
+            return []
+        raise ValueError(f"fetch {ref} before pushing")
+    base = git("merge-base", ref, "HEAD").strip()
+    files = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--").split("\0")[:-1]
+    trailers = git("show", "-s", "--format=%(trailers:key=Feature,valueonly)", "HEAD").splitlines()
+    checks, paths, seen = [], [], set()
+    for value in trailers:
+        if not value:
+            continue
+        match = re.fullmatch(r"(F-\d{4}) r([1-9]\d*)", value)
+        if not match or match[1] in seen:
+            raise ValueError(f"invalid or duplicate feature: {value}")
+        key = match[1]
+        seen.add(key)
+        record = json.loads(Path(f".harness/features/{key}/feature.json").read_bytes())
+        if record["id"] != key or record["revision"] != int(match[2]):
+            raise ValueError(f"wrong feature revision: {value}")
+        paths.extend(strings(record["allowed_paths"], key))
+        checks.extend(strings(record["required_checks"], key))
+    if not seen:
+        raise ValueError("commit trailer required, e.g. Feature: F-0001 r3")
+    missing = [name for name in files if not any(covers(name, pat) for pat in paths)]
+    if missing:
+        raise ValueError(f"outside declared feature scope: {missing}")
+    return checks
+
+
+def main(remote):
+    profile = json.loads(Path(".harness/profile.json").read_bytes())
+    updates = []
+    for line in sys.stdin:
+        _, sha, ref, old = line.split()
+        if ref.startswith("refs/heads/") and ref[11:] in profile["branches"]["protected"]:
+            raise ValueError(f"protected branch: {ref}")
+        if sha.strip("0"):
+            clean(sha)
+            updates.append((sha, old))
+    if not updates:
+        return
+    ids = strings(profile["gates"].get("pre-push", []), "pre-push")
+    ids = ids + requirements(profile, remote, all(not old.strip("0") for _, old in updates))
+    if ids:
+        profile["gates"]["push-selection"] = list(dict.fromkeys(ids))
+        args = argparse.Namespace(stage="push-selection", changed=None, extra=[])
+        for name, argv, cwd, timeout in plan(profile, args):
+            print(f"pre-push: {name}", file=sys.stderr)
+            subprocess.run(argv, cwd=cwd, timeout=timeout, check=True, stdin=subprocess.DEVNULL)
+    clean(updates[0][0])
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
+        sys.exit(f"push blocked: {exc}")

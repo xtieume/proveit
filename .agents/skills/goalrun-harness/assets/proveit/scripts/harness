@@ -11,10 +11,11 @@ usage() {
 action=$1
 shift
 case "$action" in
+    gate) cd "$root"; exec python3 -I .harness/tools/gates.py "$@" ;;
     verify)
         cd "$root"
         python3 -I "$tool" sync --check --root .
-        exec sh .harness/verify.sh "$@" ;;
+        exec python3 -I .harness/tools/gates.py verify "$@" ;;
     init)
         [ "$#" -eq 0 ] || usage
         source_dir=${HARNESS_HOME:-"$root/.harness/bootstrap"}

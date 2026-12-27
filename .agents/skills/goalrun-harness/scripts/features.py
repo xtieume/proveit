@@ -1,0 +1,94 @@
+"""Maintain one project-owned record per folder spec, with derived acceptance."""
+import csv
+import json
+import re
+from pathlib import Path
+
+
+def items(front, field):
+    """Support the template's simple inline lists and PF's indented lists."""
+    match = re.search(rf"^{field}:[ \t]*(.*)$", front, re.M)
+    if not match:
+        return []
+    value = match[1].strip()
+    if value.startswith("[") and value.endswith("]"):
+        return [v.strip().strip("'") for v in next(csv.reader([value[1:-1]], skipinitialspace=True))]
+    if not value:
+        result = []
+        for line in front[match.end():].splitlines()[1:]:
+            if not line.strip().startswith("- "):
+                break
+            result.append(line.strip()[2:].strip("'\u0022"))
+        return result
+    raise ValueError(f"invalid {field} list")
+
+
+def seed(front):
+    fields = dict(re.findall(r"^(title|risk):[ \t]*(.*)$", front, re.M))
+    title = fields.get("title", "").strip()
+    return {"behavior": json.loads(title) if title.startswith('"') else title.strip("'"),
+            "risk": fields.get("risk", "low").strip("'\u0022"),
+            **{name: items(front, name) for name in ("allowed_paths", "required_checks", "dependencies")}}
+
+
+def validate(record, key, checks, ids):
+    for field in ("behavior", "risk"):
+        if not isinstance(record.get(field), str) or not record[field].strip():
+            raise ValueError(f"{key}: invalid {field}")
+    for field in ("dependencies", "allowed_paths", "required_checks"):
+        values = record.get(field)
+        if not isinstance(values, list) or any(not isinstance(v, str) or not v.strip() for v in values):
+            raise ValueError(f"{key}: invalid {field}")
+    if any(Path(p).is_absolute() or ".." in Path(p).parts for p in record["allowed_paths"]):
+        raise ValueError(f"{key}: paths must be project-relative")
+    missing = set(record["required_checks"]) - checks
+    if missing:
+        raise ValueError(f"{key}: unknown checks {sorted(missing)}")
+    if set(record["dependencies"]) - (ids - {key}):
+        raise ValueError(f"{key}: invalid dependencies")
+
+
+def reconcile_features(root, specs, index, previous, changes, checks, local, encode, digest):
+    base = local(root, ".harness/features")
+    if base.exists():
+        for entry in base.iterdir():
+            if re.fullmatch(r"F-[0-9]{4}", entry.name) and entry.name not in index:
+                raise ValueError(f"orphan feature registry entry: {entry.name}")
+    edges = {}
+    for key, item in index.items():
+        path = local(root, f".harness/features/{key}/feature.json")
+        spec = specs / key / "spec.md"
+        raw = changes[spec] if spec in changes else spec.read_bytes()
+        defaults = seed(raw.decode("utf8").partition("\n---\n")[0])
+        old = previous.get(key, {})
+        identity = {"id": key, "spec": spec.relative_to(root).as_posix()}
+        derived = {"revision": item["revision"], "acceptance": item["requirements"]}
+        if path.exists():
+            record = json.loads(path.read_bytes())
+            if not isinstance(record, dict) or any(record.get(k) != v for k, v in identity.items()):
+                raise ValueError(f"{key}: invalid feature ID or spec link")
+            for field, source in (("revision", "revision"), ("acceptance", "requirements")):
+                if record.get(field) not in (derived[field], old.get(source, derived[field])):
+                    raise ValueError(f"{key}: edit {field} in the spec")
+            original = record.copy()
+            record.update(derived)
+            for field, prior in old.get("defaults", {}).items():
+                if field in defaults and record.get(field) == prior:
+                    record[field] = defaults[field]
+        else:
+            if "registry" in old:
+                raise ValueError(f"{key}: restore deleted feature.json")
+            original = None
+            record = {**identity, **derived, **defaults}
+        validate(record, key, checks, index.keys())
+        edges[key] = record["dependencies"]
+        if original != record:
+            changes[path] = encode(record)
+        item["registry"] = digest(encode(record))
+        item["defaults"] = defaults
+    while edges:
+        ready = {k for k, deps in edges.items() if not set(deps).intersection(edges)}
+        if not ready:
+            raise ValueError(f"feature dependency cycle: {sorted(edges)}")
+        for key in ready:
+            del edges[key]
