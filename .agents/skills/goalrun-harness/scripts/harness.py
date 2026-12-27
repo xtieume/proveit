@@ -197,6 +197,7 @@ def new_spec(specs, ids, args, template):
 
 def index_features(root, specs, ids, previous, changes):
     result = {}
+    spec_revision = runpy.run_path(str(Path(__file__).with_name("description.py")))["spec_revision"]
     for key in sorted(ids):
         folder = local(root, specs.relative_to(root) / key / "spec.md")
         flat = local(root, specs.relative_to(root) / (key + ".md"))
@@ -205,13 +206,13 @@ def index_features(root, specs, ids, previous, changes):
         raw = changes[folder] if folder in changes else folder.read_bytes()
         text = raw.decode("utf8").replace("\r\n", "\n")
         front, sep, body = text.partition("\n---\n")
-        rev = re.search(r"^revision: ([1-9][0-9]*)$", front, re.M)
-        if not sep or not rev or f"id: {key}" not in front.splitlines():
+        if not sep:
             raise ValueError(f"{key}: invalid spec ID or revision")
+        rev = spec_revision(front, key)
         reqs = re.findall(r"^\|\s*(REQ-[0-9]+-[0-9]+)\s*\|", body.split("## Test cases")[0], re.M)
         if len(set(reqs)) != len(reqs) or any(not req.startswith("REQ-" + key[2:] + "-") for req in reqs):
             raise ValueError(f"{key}: duplicate or mismatched requirements")
-        item = {"revision": int(rev[1]), "spec": digest(raw), "requirements": reqs}
+        item = {"revision": rev, "spec": digest(raw), "requirements": reqs}
         before = previous.get(key)
         if before and any(before.get(k) != v for k, v in item.items()) and item["revision"] <= before["revision"]:
             raise ValueError(f"{key}: increment revision before syncing changed spec")
@@ -219,7 +220,6 @@ def index_features(root, specs, ids, previous, changes):
     missing = sorted(previous.keys() - result.keys())
     if missing:
         raise ValueError(f"feature removal needs explicit reconciliation: {missing}")
-    import runpy
     profile = local(root, ".harness/profile.json")
     config = json.loads(changes[profile] if profile in changes else profile.read_bytes())
     checks = set(config.get("checks", {})) | set(config.get("verification", {}).get("runners", {}))

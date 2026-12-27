@@ -27,6 +27,9 @@ def visible_lines(body):
         if marker:
             fence = marker[1]
             continue
+        # Markdown link definitions have no visible text.
+        if re.match(r"^ {0,3}\[[^]]+\]:", line):
+            continue
         yield line
 
 
@@ -72,15 +75,23 @@ def references(body):
     return refs
 
 
+def spec_revision(front, key):
+    ids = re.findall(r"^id[ \t]*:(.*)$", front, re.M)
+    revisions = re.findall(r"^revision[ \t]*:(.*)$", front, re.M)
+    if (not front.startswith("---\n") or ids != [" " + key] or len(revisions) != 1
+            or not re.fullmatch(r" [1-9][0-9]*", revisions[0])):
+        raise ValueError(f"{key}: invalid spec ID or revision")
+    return int(revisions[0])
+
+
 def allowed_paths(key, revision):
     record = json.loads(Path(f".harness/features/{key}/feature.json").read_bytes())
     spec = Path(f"docs/specs/{key}/spec.md")
     if not isinstance(record, dict) or record.get("id") != key or record.get("spec") != spec.as_posix():
         raise ValueError(f"{key}: wrong feature ID or spec path")
     front, sep, _ = spec.read_text(encoding="utf8").partition("\n---\n")
-    if (not sep or not front.startswith("---\n") or type(record.get("revision")) is not int
-            or record["revision"] != revision or re.findall("^id: (.*)$", front, re.M) != [key]
-            or re.findall("^revision: (.*)$", front, re.M) != [str(revision)]):
+    if (not sep or spec_revision(front, key) != revision
+            or type(record.get("revision")) is not int or record["revision"] != revision):
         raise ValueError(f"{key}: mismatched ID or stale revision")
     paths = record.get("allowed_paths")
     if not isinstance(paths, list) or any(not isinstance(p, str) or not p.strip() for p in paths):
@@ -102,14 +113,20 @@ def covers(path, pattern):
     return len(parts) in positions
 
 
-def verify_features(body, base):
-    paths = [p for key, revision in references(body).items() for p in allowed_paths(key, revision)]
+def verify_features(body, base, head="HEAD"):
+    refs = references(body)
+    trailers = subprocess.check_output(
+        ["git", "show", "-s", "--format=%(trailers:key=Feature,valueonly)", head, "--"],
+        text=True).strip("\n").splitlines()
+    if sorted(trailers) != sorted(f"{key} r{rev}" for key, rev in refs.items()):
+        raise ValueError("Feature trailers on source commit must match Feature and revision")
+    paths = [p for key, revision in refs.items() for p in allowed_paths(key, revision)]
     if base is None:
         return
     if not re.fullmatch(r"[0-9a-fA-F]{40,64}", base):
         raise ValueError("expected base commit SHA")
     changed = subprocess.check_output(["git", "diff", "--name-only", "-z", "--no-renames",
-                                       f"{base}...HEAD", "--"])
+                                       f"{base}...{head}", "--"])
     extra = [name for name in os.fsdecode(changed).split("\0") if name and not any(
         covers(name, p) for p in paths)]
     if extra:
@@ -122,10 +139,12 @@ if __name__ == "__main__":
     parser.add_argument("--base", help="base commit SHA for local file coverage checks")
     args = parser.parse_args()
     base = args.base
+    head = "HEAD"
     if args.file:
         body = args.file.read_text(encoding="utf8")
     elif os.getenv("GITHUB_EVENT_PATH"):
         pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["pull_request"]
+        head = pr.get("head", {}).get("sha") or ""
         body = pr["body"]
         base = pr["base"].get("sha") or ""
     else:
@@ -133,10 +152,13 @@ if __name__ == "__main__":
             parser.error("GitLab truncated the description. Shorten it and rerun.")
         body = os.getenv("CI_MERGE_REQUEST_DESCRIPTION")
         base = os.getenv("CI_MERGE_REQUEST_DIFF_BASE_SHA", "")
+        head = os.getenv("CI_MERGE_REQUEST_SOURCE_BRANCH_SHA") or os.getenv("CI_COMMIT_SHA", "")
+    if not args.file and not re.fullmatch(r"[0-9a-fA-F]{40,64}", head):
+        parser.error("expected source commit SHA")
     problems = errors(body or "")
     if not problems:
         try:
-            verify_features(body, base)
+            verify_features(body, base, head)
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
             problems.append(str(exc))
     for issue in problems:
