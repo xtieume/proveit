@@ -60,6 +60,13 @@ def evaluate(root, suites, booking):
         if not folder.exists():
             continue
         test = folder / 'frozen_eval.py'
+        # Preserve historical assertions across the role rename. Only translate
+        # the two old public identifiers when running the legacy suite on new code.
+        if (skill == 'goalrun-harness' and label == 'base'
+                and b'"define-feature"' not in source
+                and b'"define-feature"' in (folder / 'lifecycle.py').read_bytes()):
+            source = source.replace(b'"create-feature"', b'"define-feature"').replace(
+                b'"create-feature/SKILL.md"', b'"define-feature/SKILL.md"')
         test.write_bytes(source)
         for cls in ast.parse(source).body:
             if not isinstance(cls, ast.ClassDef):

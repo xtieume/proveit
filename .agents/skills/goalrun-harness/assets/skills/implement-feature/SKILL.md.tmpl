@@ -19,13 +19,13 @@ Read AGENTS.md, .harness/workflow.md and .harness/profile.json. Use the bound sk
 
 - [ ] Inspect git status and git branch --show-current. Preserve unrelated edits. Use the project branch convention and configured base. Never push to protected branches.
 - [ ] Read the rules matching each affected path. Identify callers, storage, UI, contracts and tests.
-- [ ] Use create-feature. Search docs/specs and .harness/features first. Only for new behavior without a matching ID run ./scripts/harness feature --title "Short title".
+- [ ] Use define-feature. Search docs/specs and .harness/features first. For an existing feature reuse its ID and revise its spec. Only without a matching ID run ./scripts/harness feature --title "Short title".
 - [ ] Write atomic requirements, failures, exclusions and acceptance in docs/specs/<ID>/spec.md. Increment revision for changed requirements. Check allowed_paths and required_checks against actual files and commands. Run ./scripts/harness sync and ./scripts/harness lint. Read the generated feature.json.
 
 ### 2. Own the verification run
 
 <!-- default:start -->
-Reuse the run if create-feature already acquired ownership. For the default adapter locate the installed Goalrun skill's scripts/goalrun.py with named-run support. Use an absolute path. Read its references/run-context.md. Run from the repository root in a POSIX shell (WSL on Windows). Substitute the real ID and revision from feature.json. Never invent a run by selecting the newest directory.
+Reuse the run if define-feature already acquired ownership. For the default adapter locate the installed Goalrun skill's scripts/goalrun.py with named-run support. Use an absolute path. Read its references/run-context.md. Run from the repository root in a POSIX shell (WSL on Windows). Substitute the real ID and revision from feature.json. Never invent a run by selecting the newest directory.
 
 ```sh
 export GOALRUN="/absolute/path/to/goalrun/scripts/goalrun.py"
@@ -77,7 +77,7 @@ Reconcile existing lines against the spec. Follow the project's document and cas
 <!-- proof:start -->
 Run ./scripts/harness lint and ./scripts/harness gate test. Run all additional required checks in their declared directories. Reject zero matches, unexpected skips and failed checks. Use the adapter selected by the profile. For a custom adapter follow its proof contract.
 
-For Goalrun reuse the owned session from create-feature. For a new shell inspect the named run and follow its ownership protocol. Map every requirement in reqs.txt to reviewed checks and isolated reversible faults. Use a private JSON array outside the checkout. Example for the Login implementation only:
+For Goalrun reuse the owned session from define-feature. For a new shell inspect the named run and follow its ownership protocol. Map every requirement in reqs.txt to reviewed checks and isolated reversible faults. Use a private JSON array outside the checkout. Example for the Login implementation only:
 
 ```json
 [

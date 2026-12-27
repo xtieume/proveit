@@ -418,6 +418,9 @@ def reconcile(root, args):
         record = json.loads(changes[path] if path in changes else path.read_bytes())
         for kind in ("rules", "skills"):
             refs = record.get(kind, sorted(mapping[kind]))
+            if kind == "skills" and isinstance(refs, list) and "create-feature" not in mapping[kind]:
+                refs = [mapping["workflow"]["skills"]["define-feature"] if ref == "create-feature" else ref
+                        for ref in refs]
             if not isinstance(refs, list) or not refs or set(refs) - mapping[kind].keys():
                 raise ValueError(f"{key}: missing or unknown {kind}")
             # Stage dependencies supplement the feature's project-specific links.
@@ -434,6 +437,13 @@ def reconcile(root, args):
     if dest in changes:
         changes[dest] = changes.pop(dest)
     for path, raw in changes.items():
+        if raw is None:
+            print(("would retire " if args.check else "retire ") + path.relative_to(root).as_posix())
+            if not args.check:
+                path.unlink()
+                if not any(path.parent.iterdir()):
+                    path.parent.rmdir()
+            continue
         print(("would write " if args.check else "write ") + path.relative_to(root).as_posix())
         if not args.check:
             publish(path, raw)

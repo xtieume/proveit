@@ -59,7 +59,7 @@ class HarnessTest(unittest.TestCase):
         data = json.loads(self.profile.read_bytes())
         self.assertEqual(len(data["workflow"]["rules"]), 9)
         self.assertEqual(set(data["workflow"]["skills"]), {
-            "create-feature", "plan-feature", "implement-feature", "write-tests",
+            "define-feature", "plan-feature", "implement-feature", "write-tests",
             "verify-feature", "review-code", "fix-review", "open-pr", "monitor-ci",
             "release", "maintain-harness"})
         guide = self.root / ".harness/workflow.md"
@@ -82,7 +82,7 @@ class HarnessTest(unittest.TestCase):
     def test_verifier_handoff(self):
         self.cli("setup")
         folder = self.root / ".agents/skills"
-        create = (folder / "create-feature/SKILL.md").read_text()
+        create = (folder / "define-feature/SKILL.md").read_text()
         for key in ('init "$GOALRUN_RUN"', 'resume "$GOALRUN_RUN"', 'reqs.txt',
                     'GOALRUN_TOKEN', 'allowed_paths', 'F-0001-r2', 'plan-feature'):
             self.assertIn(key, create)
@@ -110,6 +110,23 @@ class HarnessTest(unittest.TestCase):
         self.cli("sync")
         self.assertNotIn("GOALRUN_TOKEN", path.read_text())
         self.cli("sync", "--check")
+
+    def test_authored_legacy_role(self):
+        path = self.put(".agents/skills/create-feature/SKILL.md", "Keep approval policy")
+        self.cli("setup")
+        self.assertIn("Keep approval policy", path.read_text())
+        data = json.loads(self.profile.read_bytes())
+        self.assertEqual(data["workflow"]["skills"]["define-feature"], "create-feature")
+        self.cli("sync", "--check")
+
+    def test_feature_names(self):
+        self.cli("setup")
+        skills = self.root / ".agents/skills"
+        self.assertFalse((skills / "create-feature").exists())
+        body = (skills / "implement-feature/SKILL.md").read_text()
+        self.assertIn("define-feature", body)
+        self.assertIn("existing", body)
+        self.assertEqual(len(list(skills.glob("*/SKILL.md"))), 11)
 
     def test_delivery_route(self):
         self.put(".agents/skills/verify-done/SKILL.md", "Keep signed checks")

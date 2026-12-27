@@ -207,6 +207,12 @@ first sync. Keep indexed originals when adding new notes.
 
 ## Install the development lifecycle
 
+Use lower-case kebab-case action names for skills and numbered topic names
+for rules. Route requests to add, modify or extend behavior to implement-feature.
+Use define-feature for the specification step only. Reuse the feature ID on
+changes. Older project-owned names can be bound to these roles. Keep handwritten
+procedures, approval rules and history intact.
+
 Read each source rule and skill body, including its trigger, commands, output
 and recovery actions. Compare project hooks and provider checks with the roles
 in scripts/lifecycle.py. Exact role names are reused automatically. For a

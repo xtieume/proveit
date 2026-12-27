@@ -26,7 +26,7 @@ def defaults(rules, stages):
     for key, trigger, action, output, failure in stages:
         steps = "\n".join(f"{number}. {sentence}" for number, sentence in
                           enumerate(re.split(r"(?<=\.) (?=[A-Z])", action), 1))
-        if key in ("create-feature", "implement-feature", "verify-feature"):
+        if key in ("define-feature", "implement-feature", "verify-feature"):
             steps = action
         result["skills"][key] = (
             f"---\nname: {key}\ndescription: {trigger}.\n---\n# {trigger}\n\n"
@@ -103,6 +103,23 @@ def catalog(root, changes, local, digest, old, mapping):
     for kind, pattern in (("rules", "*.md"), ("skills", "*/SKILL.md")):
         entries = sources(root, kind, pattern)
         overrides = bindings.get(kind, {})
+        if kind == "skills" and isinstance(overrides, dict):
+            overrides = dict(overrides)
+            legacy = "create-feature"
+            role = "define-feature"
+            if legacy in overrides:
+                if role in overrides and overrides[role] != overrides[legacy]:
+                    raise ValueError("conflicting feature specification bindings")
+                overrides[role] = overrides.pop(legacy)
+            if legacy in entries and legacy not in overrides.values():
+                path, raw = entries[legacy]
+                rel = path.relative_to(root).as_posix()
+                if old.get("scaffolds", {}).get(rel) == digest(raw):
+                    # Only retire an unchanged generated source, never authored material.
+                    del entries[legacy]
+                    changes[path] = None
+                elif role not in entries:
+                    overrides.setdefault(role, legacy)
         if not isinstance(overrides, dict) or overrides.keys() - templates[kind].keys():
             raise ValueError(f"unknown {kind} role in bindings.json")
         host = ".claude" if any(p.relative_to(root).parts[0] == ".claude" for p, _ in entries.values()) else ".agents"
