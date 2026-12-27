@@ -83,13 +83,13 @@ def plan(profile, args):
 
 
 def run_check(argv, cwd, timeout, **kwargs):
-    """Keep fixture servers in the check's process tree until timeout cleanup."""
+    """Keep fixture servers in the check's process tree until timeout or interruption."""
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                else {"start_new_session": True})
     with subprocess.Popen(argv, cwd=cwd, **options, **kwargs) as child:
         try:
             return child.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
             try:
                 if os.name == "nt":
                     subprocess.run(["taskkill.exe", "/PID", str(child.pid), "/T", "/F"],

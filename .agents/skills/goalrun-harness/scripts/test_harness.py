@@ -76,6 +76,30 @@ class HarnessTest(unittest.TestCase):
         time.sleep(1)
         self.assertFalse((self.root / "leak").exists())
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX SIGINT")
+    def test_interrupt_stops_check_tree(self):
+        import signal
+        import time
+        self.cli("setup")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        worker = 'import time; open("ready","w").close(); time.sleep(1); open("leak","w").close()'
+        check = f'import subprocess,sys; subprocess.call([sys.executable,"-c",{worker!r}])'
+        data["checks"] = {"slow": {"argv": [sys.executable, "-c", check], "timeout": 10}}
+        data["gates"]["test"] = ["slow"]
+        profile.write_text(json.dumps(data))
+        with subprocess.Popen([sys.executable, str(Path(__file__).with_name("gates.py")), "test"],
+                              cwd=self.root, stderr=subprocess.DEVNULL) as controller:
+            deadline = time.monotonic() + 5
+            while not (self.root / "ready").exists():
+                self.assertIsNone(controller.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.02)
+            controller.send_signal(signal.SIGINT)
+            self.assertIn(controller.wait(timeout=5), (-signal.SIGINT, 130))
+        time.sleep(1.1)
+        self.assertFalse((self.root / "leak").exists())
+
     def test_one_request_setup(self):
         subprocess.run(["git", "init", "-q", self.root], check=True)
         self.cli("setup", "--check", code=1)
