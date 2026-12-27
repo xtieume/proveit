@@ -3,7 +3,7 @@ START = b"<!-- harness:begin -->"
 END = b"<!-- harness:end -->"
 
 
-def sync_agents(root, kind, entries, routes, profile, mapping, old, result, changes, digest):
+def sync_agents(root, kind, entries, routes, templates, profile, mapping, old, result, changes, digest):
     managed = result.setdefault("agent_blocks", {})
     languages = ", ".join(sorted({m["language"] for m in mapping["modules"]})) or "unconfigured"
     gates = ", ".join(sorted(profile.get("gates", {}))) or "unconfigured"
@@ -33,8 +33,13 @@ def sync_agents(root, kind, entries, routes, profile, mapping, old, result, chan
                          f"Configured gates: {gates}.\n"
                          "Read `.harness/workflow.md` for sequencing and `.harness/profile.json` "
                          "for commands. Preserve project-specific requirements.\n").encode() + END
+        if kind == "skills" and routes.get("implement-feature") == key:
+            procedure = templates["implement-feature"].split("\n---\n", 1)[-1].strip().encode()
+            if START in procedure or END in procedure:
+                raise ValueError(f"nested instruction markers: {rel}")
+            block = block[:-len(END)] + b"\n" + procedure + b"\n" + END
         updated = before + block + (after if found else b"\n")
         managed[rel] = digest(block)
-        if updated != raw:
+        if digest(updated) != digest(raw):
             changes[path] = updated
             entries[key] = (path, updated)

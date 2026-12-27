@@ -67,7 +67,7 @@ def bundle(root, key, item, old, record, text, changes, local, encode, digest):
     for name, raw in outputs.items():
         path = file(name)
         current = path.read_bytes() if path.exists() else None
-        if current != raw:
+        if current is None or digest(current) != digest(raw):
             if current is not None and digest(current) != old.get("documents", {}).get(name):
                 raise ValueError(f"{path}: preserve manual changes and reconcile with source")
             changes[path] = raw
@@ -128,7 +128,8 @@ def reconcile_features(root, specs, index, previous, changes, checks, local, enc
         path = local(root, f".harness/features/{key}/feature.json")
         spec = specs / key / "spec.md"
         raw = changes[spec] if spec in changes else spec.read_bytes()
-        defaults = seed(raw.decode("utf8").partition("\n---\n")[0])
+        text = raw.decode("utf8").replace("\r\n", "\n")
+        defaults = seed(text.partition("\n---\n")[0])
         old = previous.get(key, {})
         identity = {"id": key, "spec": spec.relative_to(root).as_posix()}
         derived = {"revision": item["revision"], "acceptance": item["requirements"]}
@@ -150,7 +151,7 @@ def reconcile_features(root, specs, index, previous, changes, checks, local, enc
             original = None
             record = {**identity, **derived, **defaults}
         validate(record, key, checks, index.keys())
-        bundle(root, key, item, old, record, raw.decode("utf8"), changes, local, encode, digest)
+        bundle(root, key, item, old, record, text, changes, local, encode, digest)
         edges[key] = record["dependencies"]
         if original != record:
             changes[path] = encode(record)

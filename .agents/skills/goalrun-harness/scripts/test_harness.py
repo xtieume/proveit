@@ -26,6 +26,56 @@ class HarnessTest(unittest.TestCase):
         dest.write_text(data)
         return dest
 
+    def test_crlf_checkout(self):
+        self.put("package.json", '{}\n')
+        self.put(".agents/skills/custom/SKILL.md", "# Custom\n")
+        self.cli("setup")
+        self.cli("feature", "--title", "Portable")
+        for path in self.root.rglob("*"):
+            if path.is_file():
+                path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        self.cli("sync", "--check")
+        self.cli("setup", "--check")
+        self.put(".githooks/pre-push", "changed\r\n")
+        self.assertIn("pre-push", self.cli("sync", "--check", code=2))
+
+    def test_push_tag_and_gate_timeout(self):
+        import time
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+        git("init", "-q")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.test")
+        remote = self.root / ".git/empty.git"
+        git("init", "--bare", "-q", str(remote))
+        self.cli("setup")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["gates"]["pre-push"] = []
+        profile.write_text(json.dumps(data))
+        git("add", ".")
+        git("commit", "-qm", "base")
+        git("tag", "-a", "demo", "-m", "demo")
+        def push(ref):
+            sha = git("rev-parse", ref)
+            update = f"{ref} {sha} refs/tags/demo {'0' * len(sha)}\n"
+            return subprocess.run([sys.executable, str(Path(__file__).with_name("push.py")), str(remote)],
+                                  cwd=self.root, input=update, capture_output=True, text=True)
+        result = push("refs/tags/demo")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        child = 'import time; time.sleep(1.5); open("leak", "w").close()'
+        parent = f'import subprocess,sys,time; subprocess.Popen([sys.executable,"-c",{child!r}]); time.sleep(10)'
+        data["checks"] = {"slow": {"argv": [sys.executable, "-c", parent], "timeout": 1}}
+        data["gates"]["pre-push"] = data["gates"]["test"] = ["slow"]
+        profile.write_text(json.dumps(data))
+        git("commit", "-qam", "slow checks")
+        self.assertIn("clean HEAD", push("refs/tags/demo").stderr)
+        self.assertIn("timed out", push("HEAD").stderr)
+        code = subprocess.call([sys.executable, str(Path(__file__).with_name("gates.py")), "test"], cwd=self.root)
+        self.assertEqual(code, 124)
+        time.sleep(1)
+        self.assertFalse((self.root / "leak").exists())
+
     def test_one_request_setup(self):
         subprocess.run(["git", "init", "-q", self.root], check=True)
         self.cli("setup", "--check", code=1)
@@ -155,6 +205,17 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("verify-feature: verify-done", guide)
         self.assertIn("Implement the smallest", guide)
         self.cli("sync", "--check")
+
+    def test_bound_implementation(self):
+        role = self.put(".claude/skills/build-change/SKILL.md", "Keep local approval")
+        self.put(".harness/bindings.json", json.dumps({"skills": {"implement-feature": "build-change"}}))
+        self.cli("setup")
+        body = role.read_text()
+        self.assertTrue(body.startswith("Keep local approval"))
+        self.assertIn("write-ledger", body)
+        self.assertIn("monitor-ci", body)
+        self.cli("setup")
+        self.assertEqual(body, role.read_text())
 
     def test_existing_workflow(self):
         verify = self.put(".claude/skills/project-check/SKILL.md", "local verification")

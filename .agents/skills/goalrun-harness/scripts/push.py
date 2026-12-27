@@ -9,7 +9,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gates import plan, strings
+from gates import plan, run_check, strings
 from description import covers
 
 
@@ -73,6 +73,8 @@ def main(remote):
         if ref.startswith("refs/heads/") and ref[11:] in profile["branches"]["protected"]:
             raise ValueError(f"protected branch: {ref}")
         if sha.strip("0"):
+            if ref.startswith("refs/tags/"):
+                sha = git("rev-parse", "--verify", sha + "^{commit}").strip()
             clean(sha)
             updates.append((sha, old))
     if not updates:
@@ -87,7 +89,9 @@ def main(remote):
         env = {k: v for k, v in os.environ.items() if k not in local_vars}
         for name, argv, cwd, timeout in plan(profile, args):
             print(f"pre-push: {name}", file=sys.stderr)
-            subprocess.run(argv, cwd=cwd, timeout=timeout, env=env, check=True, stdin=subprocess.DEVNULL)
+            code = run_check(argv, cwd, timeout, env=env, stdin=subprocess.DEVNULL)
+            if code:
+                raise subprocess.CalledProcessError(code, argv)
     clean(updates[0][0])
 
 

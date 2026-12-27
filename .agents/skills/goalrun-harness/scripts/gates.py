@@ -2,6 +2,8 @@
 import argparse
 from fnmatch import fnmatchcase
 import json
+import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -80,6 +82,27 @@ def plan(profile, args):
     return commands
 
 
+def run_check(argv, cwd, timeout, **kwargs):
+    """Keep fixture servers in the check's process tree until timeout cleanup."""
+    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+               else {"start_new_session": True})
+    with subprocess.Popen(argv, cwd=cwd, **options, **kwargs) as child:
+        try:
+            return child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.name == "nt":
+                    subprocess.run(["taskkill.exe", "/PID", str(child.pid), "/T", "/F"],
+                                   stdin=subprocess.DEVNULL, timeout=10)
+                else:
+                    os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass  # The group exited between the timed wait and the kill.
+            finally:
+                child.kill()
+            raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage")
@@ -95,7 +118,7 @@ def main():
             return 0
         for name, argv, cwd, timeout in commands:
             print(f"running {name}", file=sys.stderr)
-            code = subprocess.run(argv, cwd=cwd, timeout=timeout).returncode
+            code = run_check(argv, cwd, timeout)
             if code:
                 return code if code > 0 else 128 - code
         return 0

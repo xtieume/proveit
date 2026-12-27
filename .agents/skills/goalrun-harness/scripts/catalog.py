@@ -21,7 +21,7 @@ def sources(root, kind, pattern):
 
 def template(root, key, local, changes):
     path = local(root, f".harness/tools/templates/{key}.md")
-    return (changes[path] if path in changes else path.read_bytes()).decode("utf8")
+    return (changes[path] if path in changes else path.read_bytes()).decode("utf8").replace("\r\n", "\n")
 
 
 def parse_stage(key, text):
@@ -135,7 +135,7 @@ def catalog(root, changes, local, digest, old, mapping):
             if not raw.strip():
                 raise ValueError(f"empty {kind} source: {key}")
             if key == role and (path in changes or digest(raw) == old.get("scaffolds", {}).get(rel)):
-                if raw != text.encode():
+                if digest(raw) != digest(text.encode()):
                     changes[path] = raw = text.encode()
                     entries[key] = (path, raw)
                 result["scaffolds"][rel] = digest(raw)
@@ -151,11 +151,11 @@ def catalog(root, changes, local, digest, old, mapping):
         # defaults are refreshed as whole files while their hashes match.
         custom = {k: pair for k, pair in entries.items()
                   if pair[0].relative_to(root).as_posix() not in result["scaffolds"]}
-        sync_agents(root, kind, custom, routes, profile, mapping, old, result, changes, digest)
+        sync_agents(root, kind, custom, routes, templates[kind], profile, mapping, old, result, changes, digest)
         entries.update(custom)
         result[kind] = {}
         for key, (path, raw) in entries.items():
-            front = raw.decode("utf8").partition("\n---\n")[0]
+            front = raw.decode("utf8").replace("\r\n", "\n").partition("\n---\n")[0]
             description = re.search(r"^description: (.+)$", front, re.M)
             patterns = re.findall(r"""^  - ["']?([^"'\n]+)["']?$""", front.partition("paths:")[2], re.M)
             result[kind][key] = {"path": path.relative_to(root).as_posix(),
@@ -180,7 +180,7 @@ def catalog(root, changes, local, digest, old, mapping):
             lines.extend(["", f"Deliver: {output}", "", failure])
     guide = local(root, ".harness/workflow.md")
     raw = ("\n".join(lines) + "\n").encode()
-    if not guide.exists() or guide.read_bytes() != raw:
+    if not guide.exists() or digest(guide.read_bytes()) != digest(raw):
         if guide.exists() and digest(guide.read_bytes()) != old.get("workflow_sha256"):
             raise ValueError("preserve and reconcile manual workflow.md edits")
         changes[guide] = raw
