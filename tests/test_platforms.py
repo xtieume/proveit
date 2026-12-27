@@ -104,14 +104,17 @@ class Platforms(unittest.TestCase):
             self.call("feature", "--title", "Register module", tool=self.copy)
             feature = self.root / ".harness/features/F-0001/feature.json"
             record = json.loads(feature.read_bytes())
-            record["allowed_paths"] = [".harness/**", "docs/specs/**", "go.mod"]
+            record["allowed_paths"] = [".harness/**", "docs/specs/**", "go.mod",
+                                       ".agents/skills/implement-feature/SKILL.md"]
             feature.write_text(json.dumps(record))
             (self.root / "go.mod").write_text("module example.org/sample\n")
             git("add", ".")
             git("commit", "-qm", "changed manifest\n\nFeature: F-0001 r1")
             git("push", upstream, "HEAD:refs/heads/demo", ok=False)
             self.call("sync", tool=self.copy)
-            git("add", ".harness")
+            playbook = ".agents/skills/implement-feature/SKILL.md"
+            self.assertIn("go test", (self.root / playbook).read_text())
+            git("add", ".harness", playbook)
             git("commit", "-qm", "refresh\n\nFeature: F-0001 r1")
             git("push", upstream, "HEAD:refs/heads/demo")
             self.assertEqual(git("rev-parse", "HEAD"), git("ls-remote", upstream, "refs/heads/demo").split()[0])
