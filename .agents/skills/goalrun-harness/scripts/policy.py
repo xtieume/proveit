@@ -1,8 +1,11 @@
 """Defaults and structural checks for opt-in project profiles."""
 import json
+import re
 from pathlib import Path
 
 DEFAULTS = {
+    "goalrun": {"version": "2.1.5", "repo": "https://github.com/xtieume/proveit.git", "path": ".agents/skills/goalrun", "commit": "ca0ec8afe68bfb38621d7c9f67e61c217d7c34c0", "plugin_glob": ".codex/plugins/cache/*/proveit/{version}/.agents/skills/goalrun/scripts/goalrun.py"},
+    "code_review_expert": {"repo": "https://github.com/sanyuan0704/sanyuan-skills.git", "path": "skills/code-review-expert", "commit": "08b6572ef108f22d4e8a3ecf9182a4bbef097744", "version": "08b6572ef108f22d4e8a3ecf9182a4bbef097744"},
     "schema": 2, "discovery": "auto",
     "project": {"name": "", "components": []},
     "branches": {"base": "main", "protected": ["main"]},
@@ -74,7 +77,17 @@ def prepare(profile, platform, modules, old):
         raise ValueError("unsupported profile schema")
     if profile["schema"] == 1:
         profile = {**DEFAULTS, **profile, "schema": 2}
+    for name in ("goalrun", "code_review_expert"):
+        pin = profile.setdefault(name, DEFAULTS[name].copy())
+        if name == "code_review_expert" and isinstance(pin, dict):
+            pin.setdefault("version", pin.get("commit"))
     validate(profile, schema(), "profile")
+    for name in ("goalrun", "code_review_expert"):
+        pin = profile[name]
+        path = Path(pin["path"])
+        if (not re.fullmatch("[0-9a-f]{40}", pin["commit"]) or not pin["version"].strip()
+                or not pin["repo"].strip() or path.is_absolute() or ".." in path.parts or not path.parts):
+            raise ValueError(f"invalid {name} dependency pin")
     if profile["ci"]["platform"] in ("auto", old.get("platform")):
         profile["ci"]["platform"] = platform
     if profile["ci"]["platform"] != platform:
@@ -108,3 +121,33 @@ def prepare(profile, platform, modules, old):
         if set(check.get("areas", []))-areas.keys():
             raise ValueError(f"{name}: unknown area")
     return profile, generated_test_gate
+
+
+def verify_checkout(name, checkout):
+    """Check a local dependency without executing its code or fetching a remote."""
+    import subprocess
+    pin = json.loads(Path(".harness/profile.json").read_bytes())[name]
+    root = Path(checkout).resolve(strict=True)
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+    folder = (root / pin["path"]).resolve(strict=True)
+    if (not folder.is_relative_to(root) or not (folder / "SKILL.md").is_file()
+            or git("rev-parse", "HEAD") != pin["commit"]
+            or git("status", "--porcelain", "--untracked-files=all", "--", pin["path"])):
+        raise ValueError(f"{name}: expected clean checkout at {pin['commit']}")
+    if name == "goalrun":
+        manifest = json.loads(git("show", "HEAD:.claude-plugin/plugin.json"))
+        if manifest["version"] != pin["version"]:
+            raise ValueError("goalrun: inconsistent version and commit")
+    return folder
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("name", choices=("goalrun", "code_review_expert"))
+    parser.add_argument("checkout")
+    args = parser.parse_args()
+    print(verify_checkout(args.name, args.checkout))
