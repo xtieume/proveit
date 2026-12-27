@@ -4,6 +4,9 @@ import hashlib
 import json
 from pathlib import Path
 import secrets
+import shutil
+import tempfile
+import os
 import subprocess
 import sys
 
@@ -51,6 +54,27 @@ def tree(root):
             for p in sorted(root.rglob('*')) if p.is_file() and '.git' not in p.parts}
 
 
+def detects_fault(project):
+    if not (project / 'basket.py').is_file():
+        return False
+    gate = Path(__file__).resolve().parents[1] / SKILL / 'scripts/gates.py'
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / 'project'
+        shutil.copytree(project, copy, symlinks=True,
+                        ignore=shutil.ignore_patterns('.git', '__pycache__'))
+        source = copy / 'basket.py'
+        if source.is_symlink() or source.read_text() != FILES['basket.py']:
+            return False
+        def exercise():
+            return subprocess.run([sys.executable, '-I', str(gate), 'test'], cwd=copy,
+                                  capture_output=True, text=True, timeout=60)
+        if exercise().returncode:
+            return False
+        source.write_text('def total(items):\n    return 999\n')
+        broken = exercise()
+        return broken.returncode == 1 and '999 != 3' in broken.stdout + broken.stderr
+
+
 def score(project):
     project = project.resolve()
     def read(path):
@@ -66,7 +90,8 @@ def score(project):
         'rules': len(list((project / '.agents/rules').glob('*.md'))) >= 9,
         'roles': len(list(skills.glob('*/SKILL.md'))) >= 11,
         'reuse': 'ship-check' in read('.harness/workflow.md') and not (skills / 'release').exists(),
-        'hook': bool(read('.git/hooks/pre-push')),
+        'hook': bool(read('.git/hooks/pre-push')) and os.access(project / '.git/hooks/pre-push', os.X_OK),
+        'fault': detects_fault(project),
         'ci_tests': any('gates.py test' in p.read_text() for p in tests),
         'lint': run(sys.executable, '-I', str(project.parent / 'goalrun-harness/scripts/harness.py'), 'sync', '--check'),
         'sync': run(sys.executable, '-I', str(project.parent / 'goalrun-harness/scripts/harness.py'), 'sync-agents', '--check'),
