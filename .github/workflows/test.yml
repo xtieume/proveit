@@ -16,6 +16,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 tests/test_eval.py
+      - run: python3 tests/test_agent_eval.py
       - name: Compare skill behavior
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

@@ -69,3 +69,20 @@ Inspect the failure reason before crediting a gain. Different suite versions can
 For instruction changes, also compare fresh sessions on the same frozen projects, prompts,
 model and tool permissions. Record first attempts, missed requirements and detected faults.
 Never infer agent quality from metadata or self-checks alone.
+
+### Independent instruction trial for goalrun-harness
+
+Run from the repo root on trusted commits in a disposable environment.
+Use a new directory for every pair. Run
+`python3 tests/agent_eval.py /tmp/new-pair --prepare BASE HEAD`
+with actual revisions. This holds the candidate engine constant and varies only SKILL.md.
+Assign each printed line to a separate fresh subagent with no inherited history.
+Use the same model, effort and permissions. Give only that project, that skill
+and the printed request. Restrict writes to the assigned project, disable network,
+prohibit delegation and hide sibling directories, controller files and rubrics.
+Wait for both to finish. Do not fix their outputs. Run
+`python3 tests/agent_eval.py /tmp/new-pair` once. Preserve result.json and
+both session reports. Record model, revision pair and environment. Examine every
+loss and any failed candidate check before accepting. Repeat with new pairs
+before attributing a difference to the instructions. This is a controller task,
+not a substitute for CI or a claim that CI can launch an agent.
