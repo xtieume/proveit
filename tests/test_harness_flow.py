@@ -51,6 +51,15 @@ class FeatureProof(unittest.TestCase):
             (store / "goalrun/ledger.tsv").write_text(
                 "REQ-0001-01\tReject excess orders\tpython3 -B check_stock.py\t-\t"
                 "stock.py :: n <= stock :: n < stock\n")
+            with tempfile.TemporaryDirectory() as alternate:
+                wrong = Path(alternate) / "goalrun.py"
+                wrong.write_text("from pathlib import Path; Path('wrong-engine').touch()")
+                result = subprocess.run(["sh", ".harness/verify.sh"], cwd=root, capture_output=True,
+                                        env=dict(os.environ, GOALRUN=str(wrong), GOALRUN_RUN="inventory",
+                                                 GOALRUN_TOKEN=token))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"differs from pinned scripts", result.stderr)
+                self.assertFalse((root / "wrong-engine").exists())
             out = run(launcher, "verify", env=dict(os.environ, GOALRUN=str(ENGINE), GOALRUN_RUN="inventory", GOALRUN_TOKEN=token))
             self.assertIn("DONE", out)
             self.assertIn("VERIFIED", out)

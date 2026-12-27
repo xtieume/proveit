@@ -1,10 +1,11 @@
 """Defaults and structural checks for opt-in project profiles."""
 import json
 import re
+import hashlib
 from pathlib import Path
 
 DEFAULTS = {
-    "goalrun": {"version": "2.1.5", "repo": "https://github.com/xtieume/proveit.git", "path": ".agents/skills/goalrun", "commit": "ca0ec8afe68bfb38621d7c9f67e61c217d7c34c0", "plugin_glob": ".codex/plugins/cache/*/proveit/{version}/.agents/skills/goalrun/scripts/goalrun.py"},
+    "goalrun": {"scripts_sha256": "5a3a9c960444000385b6e97cc498ae01839d361ad7cf7594b2a90a45ad0182b3", "version": "2.1.5", "repo": "https://github.com/xtieume/proveit.git", "path": ".agents/skills/goalrun", "commit": "ca0ec8afe68bfb38621d7c9f67e61c217d7c34c0", "plugin_glob": ".codex/plugins/cache/*/proveit/{version}/.agents/skills/goalrun/scripts/goalrun.py"},
     "code_review_expert": {"repo": "https://github.com/sanyuan0704/sanyuan-skills.git", "path": "skills/code-review-expert", "commit": "08b6572ef108f22d4e8a3ecf9182a4bbef097744", "version": "08b6572ef108f22d4e8a3ecf9182a4bbef097744"},
     "schema": 2, "discovery": "auto",
     "project": {"name": "", "components": []},
@@ -81,6 +82,8 @@ def prepare(profile, platform, modules, old):
         pin = profile.setdefault(name, DEFAULTS[name].copy())
         if name == "code_review_expert" and isinstance(pin, dict):
             pin.setdefault("version", pin.get("commit"))
+    if isinstance(profile["goalrun"], dict) and profile["goalrun"].get("commit") == DEFAULTS["goalrun"]["commit"]:
+        profile["goalrun"].setdefault("scripts_sha256", DEFAULTS["goalrun"]["scripts_sha256"])
     validate(profile, schema(), "profile")
     for name in ("goalrun", "code_review_expert"):
         pin = profile[name]
@@ -144,10 +147,23 @@ def verify_checkout(name, checkout):
     return folder
 
 
+def check_engine(filename):
+    pin = json.loads(Path(".harness/profile.json").read_bytes())["goalrun"]
+    engine = Path(filename).resolve(strict=True)
+    digest = hashlib.sha256()
+    for script in sorted(engine.parent.glob("*.py")):
+        digest.update(script.name.encode() + b"\0" + script.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    if engine.name != "goalrun.py" or digest.hexdigest() != pin["scripts_sha256"]:
+        raise SystemExit("Goalrun source differs from pinned scripts")
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("name", choices=("goalrun", "code_review_expert"))
+    parser.add_argument("name", choices=("goalrun", "code_review_expert", "engine"))
     parser.add_argument("checkout")
     args = parser.parse_args()
-    print(verify_checkout(args.name, args.checkout))
+    if args.name == "engine":
+        check_engine(args.checkout)
+    else:
+        print(verify_checkout(args.name, args.checkout))

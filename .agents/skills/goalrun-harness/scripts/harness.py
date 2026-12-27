@@ -273,6 +273,8 @@ def install(root, args, old, changes):
         if bundled or (root / ".harness/index.json").exists():
             raise ValueError("missing project verifier: .harness/verify.sh")
         changes[adapter] = (assets / "adapters/goalrun.sh").read_bytes()
+    elif not bundled and digest(adapter.read_bytes()) == "fc618c9b663e72865bba066920756899db2db22bfb56248697b271ce31b0afe1":
+        changes[adapter] = (assets / "adapters/goalrun.sh").read_bytes()
     if not bundled:
         base = assets / "proveit"
         files = {name: base / name for name in (

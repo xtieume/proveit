@@ -198,11 +198,15 @@
         "repo": {
           "type": "string"
         },
+        "scripts_sha256": {
+          "type": "string"
+        },
         "version": {
           "type": "string"
         }
       },
       "required": [
+        "scripts_sha256",
         "version",
         "repo",
         "path",
