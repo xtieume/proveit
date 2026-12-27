@@ -26,6 +26,15 @@ class IndependentTrial(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             trial.finish(self.root)
 
+    def test_first_install_requires_both_attempts(self):
+        jobs = {k: dict(commit='same', digest={}) for k in ('a', 'b')}
+        (self.root / 'jobs.json').write_text(json.dumps(jobs))
+        with patch.object(trial, 'score', side_effect=[{'fault': False}, {'fault': True}]):
+            self.assertEqual(trial.finish(self.root), 1)
+        result = json.loads((self.root / 'result.json').read_text())
+        self.assertEqual(result['failed'], ['fault'])
+        self.assertEqual(result['gained'], [])
+
     def test_generated_controls(self):
         import shutil
         import subprocess
@@ -41,6 +50,24 @@ class IndependentTrial(unittest.TestCase):
         checks = trial.score(project)
         self.assertTrue(checks['lint'] and checks['sync'])
         self.assertFalse(checks['originals'])
+        self.assertTrue(checks['hook'])
+        hook = project / '.git/hooks/pre-push'
+        hook.write_text('#!/bin/sh\nexit 0\n')
+        self.assertFalse(trial.score(project)['hook'])
+
+    def test_ci_requires_an_active_test_step(self):
+        workflow = self.root / '.github/workflows/tests.yml'
+        workflow.parent.mkdir(parents=True)
+        prefix = ('on: [pull_request]\njobs:\n  tests:\n    runs-on: ubuntu-latest\n'
+                  '    steps:\n      - uses: actions/checkout@v4\n')
+        command = 'python3 -I .harness/tools/gates.py test'
+        for step in ['# run: ', '- run: echo ', '- if: false\n        run: ']:
+            workflow.write_text(prefix + '      ' + step + command + '\n')
+            self.assertFalse(trial.score(self.root)['ci_tests'])
+        workflow.write_text(prefix + '      - run: ' + command + '\n')
+        self.assertTrue(trial.score(self.root)['ci_tests'])
+        workflow.write_text(workflow.read_text().replace('    runs-on:', '    if: false\n    runs-on:'))
+        self.assertFalse(trial.score(self.root)['ci_tests'])
 
     def test_controls(self):
         import sys

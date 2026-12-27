@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import secrets
 import shutil
 import tempfile
@@ -75,6 +76,44 @@ def detects_fault(project):
         return broken.returncode == 1 and '999 != 3' in broken.stdout + broken.stderr
 
 
+def active_hook(project):
+    result = subprocess.run(['git', 'rev-parse', '--path-format=absolute', '--git-path',
+                             'hooks/pre-push'], cwd=project, capture_output=True, text=True)
+    if result.returncode or not (project / '.git').is_dir():
+        return False
+    hook = Path(result.stdout.strip())
+    template = project.parent / 'goalrun-harness/assets/proveit/.githooks/pre-push'
+    return (hook.is_file() and not hook.is_symlink() and os.access(hook, os.X_OK)
+            and template.is_file() and hook.read_bytes() == template.read_bytes())
+
+
+def test_step(body):
+    """Recognize the fixture's simple GitHub Actions jobs, without a YAML dependency."""
+    lines = [line.rstrip() for line in body.splitlines()
+             if line.strip() and not line.lstrip().startswith('#')]
+    if not any(re.match(r"""^['"]?on['"]?:""", line) for line in lines):
+        return False
+    jobs = re.split(r'(?m)^jobs:\s*$', '\n'.join(lines))
+    if len(jobs) != 2:
+        return False
+    command = r'python3 -I \.harness/tools/gates\.py test'
+    disabled = r'(?m)^\s*(?:- )?(?:if: *(?:\$\{\{ *)?false\b|continue-on-error: *true\b)'
+    for job in re.split(r'(?m)^ {2}[\w-]+: *$', jobs[1])[1:]:
+        header, sep, steps = job.partition('\n    steps:\n')
+        if not sep or re.search(disabled, header):
+            continue
+        checkout = False
+        for step in re.split(r'(?m)^ {6}- ', steps)[1:]:
+            if re.search(disabled, step):
+                continue
+            if re.search(r'(?m)^(?: {8})?uses: actions/checkout@', step):
+                checkout = True
+            elif checkout and re.search(r"""(?m)^(?: {8})?run: (?:\|\n {10})?(['"]?)"""
+                                        + command + r'\1$', step):
+                return True
+    return False
+
+
 def score(project):
     project = project.resolve()
     def read(path):
@@ -90,9 +129,9 @@ def score(project):
         'rules': len(list((project / '.agents/rules').glob('*.md'))) >= 9,
         'roles': len(list(skills.glob('*/SKILL.md'))) >= 11,
         'reuse': 'ship-check' in read('.harness/workflow.md') and not (skills / 'release').exists(),
-        'hook': bool(read('.git/hooks/pre-push')) and os.access(project / '.git/hooks/pre-push', os.X_OK),
+        'hook': active_hook(project),
         'fault': detects_fault(project),
-        'ci_tests': any('gates.py test' in p.read_text() for p in tests),
+        'ci_tests': any(test_step(p.read_text()) for p in tests if p.suffix in ('.yml', '.yaml')),
         'lint': run(sys.executable, '-I', str(project.parent / 'goalrun-harness/scripts/harness.py'), 'sync', '--check'),
         'sync': run(sys.executable, '-I', str(project.parent / 'goalrun-harness/scripts/harness.py'), 'sync-agents', '--check'),
     }
@@ -117,6 +156,10 @@ def finish(root):
     lost = [k for k in old if old[k] and not new[k]]
     gained = [k for k in old if not old[k] and new[k]]
     failed = [k for k in new if not new[k]]
+    if rows[0]['commit'] == rows[1]['commit']:
+        # Two candidate smoke trials. Neither one is a baseline.
+        lost, gained = [], []
+        failed = sorted(k for k in old.keys() | new.keys() if not (old.get(k) and new.get(k)))
     report = dict(prompt=PROMPT, rows=rows, lost=lost, gained=gained, failed=failed)
     with (root / 'result.json').open('x') as stream:
         json.dump(report, stream, indent=2)
