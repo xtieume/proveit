@@ -36,6 +36,7 @@ def defaults(rules, stages):
 
 
 def catalog(root, changes, local, digest, old, mapping):
+    sync_agents = runpy.run_path(str(Path(__file__).with_name("sync_agents.py")))["sync_agents"]
     definitions = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))
     stages = definitions["STAGES"]
     templates = defaults(definitions["RULES"], stages)
@@ -101,6 +102,12 @@ def catalog(root, changes, local, digest, old, mapping):
             for key in extra:
                 rel = entries[key][0].relative_to(root).as_posix()
                 lines.append(f"- [{key}](../{rel})")
+        # Project-owned instructions get a bounded handoff. Generated
+        # defaults are refreshed as whole files while their hashes match.
+        custom = {k: pair for k, pair in entries.items()
+                  if pair[0].relative_to(root).as_posix() not in result["scaffolds"]}
+        sync_agents(root, kind, custom, routes, profile, mapping, old, result, changes, digest)
+        entries.update(custom)
         result[kind] = {}
         for key, (path, raw) in entries.items():
             front = raw.decode("utf8").partition("\n---\n")[0]

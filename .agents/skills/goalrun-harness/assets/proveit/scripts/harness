@@ -4,7 +4,7 @@ set -eu
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd -P)
 tool="$root/.harness/tools/harness.py"
 usage() {
-    echo "Usage: ./scripts/harness init | sync | lint | check | verify | feature --title TITLE [--id F-0001]" >&2
+    echo "Usage: ./scripts/harness init | sync | sync-agents [--check] | lint | check | verify | feature --title TITLE [--id F-0001]" >&2
     exit 2
 }
 [ "$#" -ge 1 ] || usage
@@ -29,6 +29,7 @@ case "$action" in
             fi
             exec python3 -I "$src" init --root "$root"
         fi ;;
+    sync-agents) [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --check ]; } || usage ;;
     sync) [ "$#" -eq 0 ] || usage ;;
     lint|check) [ "$#" -eq 0 ] || usage; action=sync; set -- --check ;;
     feature)

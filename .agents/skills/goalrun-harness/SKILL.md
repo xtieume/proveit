@@ -185,3 +185,18 @@ Use `code-review-expert` at the review stage when installed. Keep any project
 reviewer and approval hook. For offline projects the generated review-code
 skill and workflow guide include a self-contained review procedure. Record
 the actual method used and never impersonate an unavailable reviewer.
+
+## Synchronize rules and skills
+
+`init`, `sync` and `sync-agents` share the reconciliation pass in
+[sync_agents.py](scripts/sync_agents.py). Run `scripts/harness sync-agents --check`
+for a read-only preview and `scripts/harness sync-agents` to apply. This also
+refreshes profile, feature links and the index. For a project-owned launcher
+wire this command to `python3 -I .harness/tools/harness.py sync-agents`
+before running the existing mirror generator. Forward --check to both.
+Never run arbitrary project scripts as part of discovery.
+
+Create missing roles on setup. For authored instructions keep the original text
+outside the harness markers. Edit local guidance outside those markers. Change
+bindings, languages or gates at their source, then sync. Conflicting edits inside
+a managed block require reconciliation. Restore deleted bound sources from Git.

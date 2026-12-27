@@ -72,16 +72,34 @@ class HarnessTest(unittest.TestCase):
         data = json.loads(self.profile.read_bytes())
         self.assertNotIn("verify-feature", data["skills"])
         self.assertIn("project-check", data["features"]["F-0001"]["skills"])
-        self.assertEqual(verify.read_text(), "local verification")
+        self.assertTrue(verify.read_text().startswith("local verification"))
+        self.assertIn("Role: verify-feature", verify.read_text())
         pr = self.root / ".claude/skills/open-pr/SKILL.md"
         pr.write_text("local procedure")
         self.cli("sync", "--check", code=1)
         self.cli("sync")
         self.cli("sync", "--check")
-        self.assertEqual(pr.read_text(), "local procedure")
+        self.assertTrue(pr.read_text().startswith("local procedure"))
         verify.unlink()
         self.cli("sync", code=2)
         self.assertFalse(verify.exists())
+
+    def test_sync_agent_blocks(self):
+        rule = self.put(".agents/rules/custom.md", "local guidance")
+        skill = self.put(".agents/skills/open-pr/SKILL.md", "local steps")
+        self.cli("init")
+        self.put("api/go.mod", "module example")
+        self.cli("sync-agents", "--check", code=1)
+        self.assertNotIn("Languages: go", rule.read_text())
+        self.cli("sync-agents")
+        self.cli("sync-agents", "--check")
+        for path in (rule, skill):
+            self.assertIn("Languages: go", path.read_text())
+            self.assertEqual(path.read_text().count("<!-- harness:begin -->"), 1)
+        edited = skill.read_text().replace("Languages: go", "hand edit")
+        skill.write_text(edited)
+        self.cli("sync-agents", code=2)
+        self.assertEqual(skill.read_text(), edited)
 
     def test_unknown_binding(self):
         self.put(".harness/bindings.json", '{"skills":{"unknown":"other"}}')

@@ -275,7 +275,7 @@ def install(root, args, old, changes):
         files = {name: base / name for name in (
             "AGENTS.md", "scripts/harness", ".githooks/pre-push", ".harness/tools/LICENSE")}
         files[".harness/tools/harness.py"] = source
-        for module in ("policy", "catalog", "gates", "features", "push", "evidence", "lifecycle"):
+        for module in ("policy", "catalog", "gates", "features", "push", "evidence", "lifecycle", "sync_agents"):
             files[f".harness/tools/{module}.py"] = source.with_name(module+".py")
         files[".harness/profile.schema.json"] = base / ".harness/profile.schema.json"
         files[".harness/tools/description.py"] = source.with_name("description.py")
@@ -470,7 +470,7 @@ def project_lock(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "sync", "feature"])
+    parser.add_argument("action", choices=["init", "sync", "sync-agents", "feature"])
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--check", action="store_true", help="read only, exit 1 if writes needed")
     parser.add_argument("--platform", choices=("github", "gitlab", "both"))
