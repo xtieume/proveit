@@ -1,18 +1,92 @@
-## Outcome and scope
+<!-- Keep the headings. For an inapplicable section, write N/A and a reason.
+Use synthetic data. Redact credentials, personal information and private paths. -->
 
-<!-- Link the issue. Explain what changes for users. Identify affected clients, services, data and infrastructure. -->
+## Scope
+
+- [ ] Web or desktop interface
+- [ ] Mobile application
+- [ ] Backend or background jobs
+- [ ] API or shared contracts
+- [ ] Database or migrations
+- [ ] Infrastructure, CI or packaging
+- [ ] Harness, skills, tests or documentation
+
+## Summary
+
+<!-- Who sees a change? Describe the behavior before and after in two sentences. -->
+
+## Background and purpose
+
+<!-- Describe the original failure, how to reproduce it and the intended outcome. -->
+
+## Changes by component
+
+| Component or path | Change | Affected consumers |
+| --- | --- | --- |
+| | | |
+
+## Related issues
+
+<!-- Refs #123. Link decisions, dependencies and follow-up work. -->
 
 ## Feature and revision
 
-<!-- Link docs/specs/F-NNNN/spec.md, include revision and affected requirements.
-For a non-behavioral change explain why no spec changes. List dependent features checked. -->
+<!-- Link docs/specs/F-NNNN/spec.md or the existing flat spec. Include prior and new
+revisions, affected requirements and dependent features. Explain any unchanged spec. -->
 
-## Evidence
+## Verification
 
-<!-- Include the Goalrun run ID, verified commit and whole-ledger result.
-For each affected requirement list case ID, command, actual outcome, counts and evidence.
-Show the failing counterexample and restored result. Redact private data. -->
+| Environment | Command or steps | Passed | Failed | Skipped | Not run and why |
+| --- | --- | --- | --- | --- | --- |
+| | | | | | |
 
-## Review and recovery
+## Acceptance criteria
 
-<!-- List skipped cases, outstanding manual checks, migration risks and rollback steps. -->
+<!-- One row per affected requirement. Mark passed, failed, blocked or untested.
+A successful build alone cannot establish a behavioral requirement. -->
+
+| Requirement | Case ID | Expected | Observed | Status | Evidence link |
+| --- | --- | --- | --- | --- | --- |
+| | | | | | |
+
+## Goalrun proof
+
+- Run ID, verified commit and report link:
+- Whole-ledger `--verify` exit code, `whole_ledger_verified` and `proof_stale`:
+- Deliberate break, failing case and result after restoration:
+- Lost coverage, changed checks, waivers or remaining gaps:
+
+## Human review required
+
+<!-- List unresolved decisions, who can decide, steps to reproduce and which
+criteria remain blocked. Link current manual signoffs where applicable. -->
+
+## Screenshots and Evidence
+
+<!-- Attach before/after images for changed views, including viewport and state.
+For other changes link sanitized logs, request/response examples or data checks. -->
+
+## Implementation decisions
+
+<!-- Explain the main trade-off, alternatives considered and compatibility impact. -->
+
+## Review focus
+
+<!-- Point reviewers to the highest-risk paths, edge cases and relevant owners. -->
+
+## Rollout and recovery
+
+<!-- State deployment order, migration and data risks, signals to monitor,
+rollback steps and how to confirm recovery. Flag irreversible operations. -->
+
+## Checklist
+
+- [ ] Title follows repository conventions and related work is linked.
+- [ ] Specification, revision and affected documentation are current.
+- [ ] Regression tests cover the changed behavior and relevant failure paths.
+- [ ] Dependent features and shared contracts have been checked.
+- [ ] Harness lint passed for the proposed revision.
+- [ ] Evidence matches the submitted code and lists skipped or unverified work.
+- [ ] No credentials or private data appear in changes, logs or attachments.
+- [ ] Required owners and manual reviewers have been identified.
+- [ ] Rollout and recovery steps have been reviewed.

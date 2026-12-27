@@ -52,6 +52,20 @@ class Starter(unittest.TestCase):
         self.invoke("init", installed=True, success=False)
         self.assertEqual(tool.read_text(), "# locally edited\n")
 
+    def test_review_contract(self):
+        expected = ["Scope", "Summary", "Background and purpose", "Changes by component",
+                    "Related issues", "Feature and revision", "Verification", "Acceptance criteria",
+                    "Goalrun proof", "Human review required", "Screenshots and Evidence",
+                    "Implementation decisions", "Review focus", "Rollout and recovery", "Checklist"]
+        for base in (ROOT, self.project, SKILL / "assets/gitlab"):
+            path = base / (".gitlab/merge_request_templates/Default.md" if base.name == "gitlab"
+                           else ".github/PULL_REQUEST_TEMPLATE.md")
+            body = path.read_text()
+            self.assertEqual([line[3:] for line in body.splitlines() if line.startswith("## ")], expected)
+            self.assertIn("proof_stale", body)
+            self.assertIn("| Requirement |", body)
+            self.assertGreaterEqual(body.split("## Checklist")[1].count("- [ ]"), 7)
+
     def test_github_files(self):
         for repo in (ROOT, self.project):
             self.assertIn("Evidence", (repo / ".github/PULL_REQUEST_TEMPLATE.md").read_text())
