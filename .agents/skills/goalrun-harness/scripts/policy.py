@@ -84,12 +84,16 @@ def prepare(profile, platform, modules, old):
     if not profile["project"]["components"]:
         profile["project"]["components"] = sorted({m["cwd"] for m in modules})
     checks = profile["checks"]
-    if profile["gates"].get("test") == list(old.get("generated_checks", {})):
+    # Track the test selection independently of who owns each command.
+    previous = old.get("generated_test_gate", list(old.get("generated_checks", {})))
+    generated_test_gate = None
+    if previous and profile["gates"].get("test") == previous:
         profile["gates"].pop("test")
     if "test" not in profile["gates"] and checks:
         selected = [name for name in checks if any(name.startswith(m["cwd"]+"/"+m["manifest"]+":") for m in modules)]
         if selected:
-            profile["gates"]["test"] = selected
+            generated_test_gate = sorted(selected)
+            profile["gates"]["test"] = generated_test_gate
     for stage, names in profile["gates"].items():
         if not names or set(names) - checks.keys():
             raise ValueError(f"{stage}: empty or unknown checks")
@@ -103,4 +107,4 @@ def prepare(profile, platform, modules, old):
     for name, check in checks.items():
         if set(check.get("areas", []))-areas.keys():
             raise ValueError(f"{name}: unknown area")
-    return profile
+    return profile, generated_test_gate

@@ -180,3 +180,8 @@ to hand off between stages. Only run authorized external operations.
 Refresh after a change to the stack, review policy, checks or provider.
 Generated defaults update while unchanged. Edits transfer ownership to the
 project. Edit bindings and sources rather than the derived guide or index.
+
+Use `code-review-expert` at the review stage when installed. Keep any project
+reviewer and approval hook. For offline projects the generated review-code
+skill and workflow guide include a self-contained review procedure. Record
+the actual method used and never impersonate an unavailable reviewer.

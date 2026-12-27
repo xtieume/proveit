@@ -60,7 +60,11 @@ def plan(profile, args):
     selected = affected(profile, args.changed)
     commands = []
     for name in ids:
-        check = profile["checks"][name]
+        check = profile.get("checks", {}).get(name)
+        if check is None:
+            check = profile.get("verification", {}).get("runners", {}).get(name)
+        if not isinstance(check, dict):
+            raise ValueError(f"unknown or invalid runner: {name}")
         cwd = project_path(check.get("cwd", "."))
         argv = strings(check["argv"], name)
         timeout = check.get("timeout", 300)

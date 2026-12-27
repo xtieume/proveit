@@ -52,6 +52,8 @@ class Platforms(unittest.TestCase):
         self.assertEqual(ci.read_text(),"include: [local.yml]")
         lint = self.root / ".gitlab/proveit.yml"
         self.assertIn("merge_request_event",lint.read_text())
+        self.assertIn("git --version", lint.read_text())
+        self.assertNotIn("python:3.12-slim", lint.read_text())
         self.call("sync","--check",tool=self.copy,ok=False)
         ci.write_text('include:\n  - local: "/.gitlab/proveit.yml"\n')
         self.call("sync","--check",tool=self.copy)
@@ -84,7 +86,8 @@ class Platforms(unittest.TestCase):
             git("add", ".")
             git("commit", "-qm", "initial")
             git("push", upstream, "HEAD:refs/heads/demo")
-            git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"))
+            git("remote", "add", "upstream", upstream)
+            git("update-ref", "refs/remotes/upstream/main", git("rev-parse", "HEAD"))
             self.call("feature", "--title", "Register module", tool=self.copy)
             feature = self.root / ".harness/features/F-0001/feature.json"
             record = json.loads(feature.read_bytes())

@@ -38,12 +38,26 @@ class Push(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(['git', *args], cwd=self.root, text=True).strip()
 
-    def push(self, ok, branch='demo', sha=None):
+    def push(self, ok, branch='demo', sha=None, remote='origin'):
         line = f"HEAD {sha or self.git('rev-parse', 'HEAD')} refs/heads/{branch} {'0'*40}\n"
-        p = subprocess.run([sys.executable, '-I', PUSH, 'origin'], input=line, text=True,
+        p = subprocess.run([sys.executable, '-I', PUSH, remote], input=line, text=True,
                            cwd=self.root, capture_output=True, env={**os.environ, "GIT_DIR": str(self.root / ".git")})
         self.assertEqual(p.returncode == 0, ok, p.stderr)
         return p
+
+    def test_named_remote_and_verification_runner(self):
+        self.git("update-ref", "-d", "refs/remotes/origin/stable")
+        self.git("update-ref", "refs/remotes/upstream/stable", self.base)
+        path = self.root / ".harness/profile.json"
+        profile = json.loads(path.read_bytes())
+        profile["verification"] = {"runners": {"sample": profile["checks"].pop("sample")}}
+        profile["gates"]["pre-push"] = []
+        path.write_text(json.dumps(profile))
+        # Commit the fixture as the remote baseline before adding the feature.
+        self.git("commit", "-qm", "profile", "--", ".harness/profile.json")
+        self.git("update-ref", "refs/remotes/upstream/stable", self.git("rev-parse", "HEAD"))
+        self.git("commit", "-qm", "change", "-m", "Feature: F-0001 r2")
+        self.assertEqual(self.push(True, remote="upstream").stdout.count("once"), 1)
 
     def test_empty_remote_only(self):
         self.git("commit", "-qm", "bootstrap")

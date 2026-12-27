@@ -113,6 +113,11 @@ def catalog(root, changes, local, digest, old, mapping):
                   "test, verify and review. On approval proceed to open-pr and monitor-ci. "
                   "Use fix-review only for findings and repeat from verification. "
                   "Maintenance can run at any stage. Project instructions take precedence."])
+    lines.extend(["", "## Review policy", "",
+                  "Use `code-review-expert` when available, alongside any required project reviewer. "
+                  "If unavailable, use the checklist below and identify the actual review method. "
+                  "Never substitute a local checklist for mandatory independent approval.",
+                  "", next(action for role, _, action, _, _ in stages if role == "review-code")])
     for role, trigger, action, output, failure in stages:
         name = result["workflow"]["skills"][role]
         source = result["skills"][name]["path"]

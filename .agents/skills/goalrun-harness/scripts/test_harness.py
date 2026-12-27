@@ -53,6 +53,9 @@ class HarnessTest(unittest.TestCase):
             for heading in ("Inputs", "Procedure", "Handoff", "On failure"):
                 self.assertIn("## " + heading, text)
             self.assertIn(entry["path"], guide.read_text())
+        review = (self.root / data["skills"]["review-code"]["path"]).read_text()
+        for term in ("code-review-expert", "P0", "P3", "REQUEST_CHANGES", "HEAD SHA"):
+            self.assertIn(term, review)
         self.assertIn("core", guide.read_text())
         self.assertIn("api", guide.read_text())
         self.assertIn("15", (self.root / data["skills"]["open-pr"]["path"]).read_text())
@@ -125,10 +128,19 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(config["checks"][key]["argv"][:2], ["go", "test"])
         config["checks"][key]["argv"] = ["custom"]
         path.write_text(json.dumps(config))
+        self.cli("sync")
         self.put("core/pyproject.toml")
         self.cli("sync")
         checks = json.loads(path.read_bytes())["checks"]
         self.assertEqual(checks[key]["argv"], ["custom"])
+        config = json.loads(path.read_bytes())
+        self.assertEqual(set(config["gates"]["test"]), set(checks))
+        config["gates"]["test"] = [key]
+        path.write_text(json.dumps(config))
+        self.cli("sync")
+        self.put("other/go.mod", "module other")
+        self.cli("sync")
+        self.assertEqual(json.loads(path.read_bytes())["gates"]["test"], [key])
         self.assertTrue(any("pytest" in check["argv"] for check in checks.values()))
         self.cli("sync", "--check")
         path.unlink()

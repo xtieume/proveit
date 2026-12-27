@@ -357,7 +357,7 @@ def prepare_profile(root, old, changes, platform):
                 checks[name] = {"cwd": module["cwd"], "argv": argv, "timeout": 300}
                 generated[name] = digest(encode(checks[name]))
     policy = runpy.run_path(str(Path(__file__).with_name("policy.py")))
-    profile = policy["prepare"](profile, platform, discover(root)["modules"], old)
+    profile, generated_gate = policy["prepare"](profile, platform, discover(root)["modules"], old)
     raw = encode(profile)
     if path.exists() and profile == json.loads(path.read_bytes()):
         raw = path.read_bytes()
@@ -365,6 +365,7 @@ def prepare_profile(root, old, changes, platform):
         changes[path] = raw
     mapping = discover(root, raw)
     mapping["generated_checks"] = generated
+    mapping["generated_test_gate"] = generated_gate
     return mapping
 
 

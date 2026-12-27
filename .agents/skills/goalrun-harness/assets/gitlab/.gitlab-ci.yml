@@ -1,6 +1,6 @@
 proveit-harness:
   stage: test
-  image: python:3.12-slim
+  image: python:3.12
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_PIPELINE_SOURCE == "push"'
@@ -11,8 +11,9 @@ change-description:
   variables:
     GIT_DEPTH: "0"
   stage: test
-  image: python:3.12-slim
+  image: python:3.12
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
+    - git --version
     - python3 -I .harness/tools/description.py

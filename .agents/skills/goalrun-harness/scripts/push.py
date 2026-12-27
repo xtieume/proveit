@@ -24,7 +24,18 @@ def clean(sha):
 
 def requirements(profile, remote, new_remote):
     branch = profile["branches"]["base"]
-    ref = "refs/remotes/origin/" + branch
+    # Git passes a URL/path instead of a name for direct pushes. Only
+    # reuse a tracking branch if the configured push URL matches uniquely.
+    names = git("remote").splitlines()
+    target = remote
+    if remote not in names:
+        matches = [name for name in names if remote in
+                   git("remote", "get-url", "--push", "--all", "--", name).splitlines()]
+        if len(matches) == 1:
+            target = matches[0]
+        elif len(matches) > 1:
+            raise ValueError("ambiguous destination; push using a named remote")
+    ref = f"refs/remotes/{target}/{branch}"
     if ref not in git("for-each-ref", "--format=%(refname)", ref).splitlines():
         if new_remote and not git("for-each-ref", "refs/remotes") and not git("ls-remote", "--refs", "--", remote):
             return []
