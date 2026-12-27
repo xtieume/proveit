@@ -39,7 +39,7 @@ def requirements(profile, remote, new_remote):
     if ref not in git("for-each-ref", "--format=%(refname)", ref).splitlines():
         if new_remote and not git("for-each-ref", "refs/remotes") and not git("ls-remote", "--refs", "--", remote):
             return []
-        raise ValueError(f"fetch {ref} before pushing")
+        raise ValueError("fetch the destination base branch before pushing")
     base = git("merge-base", ref, "HEAD").strip()
     files = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--").split("\0")[:-1]
     trailers = git("show", "-s", "--format=%(trailers:key=Feature,valueonly)", "HEAD").splitlines()

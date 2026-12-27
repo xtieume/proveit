@@ -77,6 +77,8 @@ class Push(unittest.TestCase):
         self.git('commit', '--amend', '-qm', 'change\n\nFeature: F-0001 r2')
         self.assertEqual(self.push(True).stdout.count('once'), 1)
         self.push(False, branch='stable')
+        rejected = self.push(False, remote="https://example.invalid/demo")
+        self.assertNotIn("example.invalid", rejected.stderr)
         self.push(False, sha=self.base)
         (self.root / 'extra').write_text('unrelated')
         self.push(False)
