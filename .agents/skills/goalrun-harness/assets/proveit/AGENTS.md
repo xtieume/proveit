@@ -1,5 +1,7 @@
 # Project workflow
 
+For requests to implement, add or change a feature, start the bound implement-feature skill in [.harness/workflow.md](.harness/workflow.md). Follow the stages through testing, verification, review and authorized PR/MR delivery. Preserve project approval and release restrictions.
+
 Read [.harness/workflow.md](.harness/workflow.md) for stage skills, rules and recovery steps. Follow the project-specific bindings before using a generic procedure.
 1. Run `./scripts/harness sync-agents --check` at the start. For a missing tool, follow README setup. If manifests changed, run `./scripts/harness sync`, inspect the diff, and recheck. Preserve local rules, custom commands and existing hooks.
 2. Find the matching feature in `docs/specs/`. For a new behavior, use `./scripts/harness feature --title "Short title"`. Keep existing IDs, increment the revision for changes to requirements and list affected consumers. Keep diagrams and rules beside the spec.

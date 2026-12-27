@@ -26,6 +26,8 @@ def defaults(rules, stages):
     for key, trigger, action, output, failure in stages:
         steps = "\n".join(f"{number}. {sentence}" for number, sentence in
                           enumerate(re.split(r"(?<=\.) (?=[A-Z])", action), 1))
+        if key == "implement-feature":
+            steps = action
         result["skills"][key] = (
             f"---\nname: {key}\ndescription: {trigger}.\n---\n# {trigger}\n\n"
             "## Inputs\n\nRead .harness/workflow.md, applicable project rules and the current request. "
@@ -116,10 +118,11 @@ def catalog(root, changes, local, digest, old, mapping):
             result[kind][key] = {"path": path.relative_to(root).as_posix(),
                                  "description": description[1] if description else key,
                                  "paths": patterns, "sha256": digest(raw)}
-    lines.extend(["", "## Stage contracts", "", "Start with creation or reuse, then plan, implement, "
-                  "test, verify and review. On approval proceed to open-pr and monitor-ci. "
-                  "Use fix-review only for findings and repeat from verification. "
-                  "Maintenance can run at any stage. Project instructions take precedence."])
+    lines.extend(["", "## Stage contracts", "",
+                  "For feature requests start with implement-feature. Follow the bound sources above.",
+                  "Project approval and publication rules take precedence.", ""])
+    lines.extend(f"- {role}: {key}" for role, key in result["workflow"]["skills"].items())
+    lines.extend(["", definitions["DELIVERY"], ""])
     lines.extend(["", "## Review policy", "",
                   "Use `code-review-expert` when available, alongside any required project reviewer. "
                   "If unavailable, use the checklist below and identify the actual review method. "

@@ -79,6 +79,21 @@ class HarnessTest(unittest.TestCase):
         self.cli("sync", code=2)
         self.assertEqual(guide.read_text(), "local work")
 
+    def test_delivery_route(self):
+        self.put(".agents/skills/verify-done/SKILL.md", "Keep signed checks")
+        self.put(".harness/bindings.json", json.dumps({"skills": {"verify-feature": "verify-done"}}))
+        self.cli("setup")
+        data = json.loads(self.profile.read_bytes())
+        body = (self.root / data["skills"]["implement-feature"]["path"]).read_text()
+        self.assertIn("implement, add", body)
+        self.assertLess(body.index("write-tests"), body.index("Implement the smallest"))
+        for key in ("fix-review", "open-pr", "monitor-ci", "15 sections", "approval"):
+            self.assertIn(key, body)
+        guide = (self.root / ".harness/workflow.md").read_text()
+        self.assertIn("verify-feature: verify-done", guide)
+        self.assertIn("Implement the smallest", guide)
+        self.cli("sync", "--check")
+
     def test_existing_workflow(self):
         verify = self.put(".claude/skills/project-check/SKILL.md", "local verification")
         self.put(".claude/rules/custom.md", "project rules")

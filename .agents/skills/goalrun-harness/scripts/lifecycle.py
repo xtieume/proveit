@@ -12,6 +12,20 @@ RULES = {
     "08-release": ("Release and recovery", "Separate verification, merge and publication. Check version, protected environments and rollback. Use the authorized release job only. Stop rollout on failed health checks."),
 }
 
+DELIVERY = """Own the request end to end without waiting for separate prompts. Resolve each role through the Skills links in .harness/workflow.md. Read the actual bound SKILL.md before executing each stage. Follow stricter local rules and narrower requests such as planning only.
+
+1. Inspect git status, base branch, existing task, related features, callers and tests. Read applicable path rules. Preserve unrelated edits. Use the project's topic branch convention and configured base. Never push directly to a protected branch.
+2. Use create-feature to create or reuse the feature. Record atomic requirements, rejection paths, observable outcomes, exclusions and actual allowed paths. Increment revision for changed requirements. Run scripts/harness sync and scripts/harness lint. Resolve product ambiguities before coding.
+3. Run plan-feature. Record modules, contracts, migration, checks and rollback in plan.md. Enumerate boundaries, histories and dependencies. Read profile commands and working directories. Start or resume the configured verifier for this revision.
+4. Run write-tests BEFORE changing behavior. Map each requirement to a case and command. Observe and record failure for the intended reason on the old behavior. For existing behavior use an isolated fault and restore it. Missing tools, zero matches and broken fixtures do not count.
+5. Implement the smallest compatible change within scope. Run focused tests after each edit. Check API schemas and callers. For UI follow design rules and exercise keyboard, error and mobile states. For persistence test rollback, concurrency and retries where applicable. Run write-tests again for gaps.
+6. Run verify-feature. Execute required checks and affected suites. Collect actual results, fault evidence, exclusions and recovery notes per requirement. Run the configured verifier. Fix failures and repeat. Stop on missing or stale proof. Update project task records and reports when required.
+7. Prepare the scoped commit according to local policy with one Feature trailer per ID and revision. Inspect the full diff against the merge base. Run review-code on exact HEAD using code-review-expert when available. Obtain required independent approval. Route findings to fix-review, then repeat tests, verification and review on the new HEAD.
+8. Run open-pr. Fill all 15 sections with evidence and validate against the merge base. When authorized, push through the hook and open or update one PR/MR. Otherwise retain a local draft and state the missing approval. Setup alone grants no publication rights.
+9. Run monitor-ci on the submitted SHA. Read checks and review threads. Fix failures on the same branch via fix-review and repeat steps 4–9. Report URL, SHA, evidence, pending checks and blockers. Never merge or release without separate authorization.
+
+Example: for login find the existing provider and session policy. If valid credentials must create a session and invalid credentials must be rejected, assert both the response and session state. Confirm rejection creates no session. Exercise the form through the real endpoint where available. Never log passwords or tokens. Derive lockout and expiry from the spec."""
+
 # Stage, trigger, required action, deliverable, recovery.
 STAGES = [
     ("create-feature", "Turn a request into a versioned feature",
@@ -22,10 +36,10 @@ STAGES = [
      "Read the feature, matching path rules and dependent features. Trace the changed entry points to consumers. Before writing cases enumerate required states, boundaries, transitions and relevant concurrent histories. Record the finite bounds and exclusions. Map each requirement to a concrete example, failure, affected module and check. Write implementation steps, checks and rollback to plan.md. Record trade-offs in decisions.md.",
      "A scoped plan with test expectations and dependencies.",
      "Reconcile missing owners, ambiguous outcomes or uncovered paths in the spec."),
-    ("implement-feature", "Implement a scoped feature plan",
-     "Read the affected modules and their existing tests. Reproduce the target behavior with a failing example. Make the smallest compatible change in allowed paths. Run the focused check from the module directory and inspect the diff.",
-     "A scoped patch and before/after behavior for each changed requirement.",
-     "Return to planning when public contracts or scope change."),
+    ("implement-feature", "Use when asked to implement, add or change a feature, screen, endpoint or behavior through review and authorized PR or MR delivery",
+     DELIVERY,
+     "Verified requirements, reviewed commit and submitted request or validated local draft with blocker.",
+     "Resume at the earliest invalidated step. Keep feature identity and disclose incomplete gates."),
     ("write-tests", "Turn changed requirements into executable regression tests",
      "Use the module's existing framework. Connect case IDs to requirements in the spec. Exercise success, rejection and boundaries. For retries, ordering or concurrency, check intermediate state and side effects. Run the test against a controlled fault in isolation and again after restoring.",
      "Runnable cases, distinct obligations covered versus planned, omissions, faults caught versus injected, failure evidence and a restored passing run.",
