@@ -77,6 +77,8 @@ Use the selected verifier's initialization and ownership rules.
 
 ### 5. Prove the complete feature
 
+- [ ] Update required task records and reports. Record sanitized evidence per revision. Commit the final tracked files and sanitized records with a trailer per feature such as Feature: F-0001 r2 using actual values. Confirm a clean index and worktree. Record git rev-parse HEAD outside the checkout before final verification.
+
 <!-- proof:start -->
 Run ./scripts/harness lint and ./scripts/harness gate test. Run all additional required checks in their declared directories. Reject zero matches, unexpected skips and failed checks. Use the adapter selected by the profile. For a custom adapter follow its proof contract.
 
@@ -105,7 +107,7 @@ python3 "$GOALRUN" --run "$GOALRUN_RUN" --token "$GOALRUN_TOKEN" --verify
 python3 "$GOALRUN" inspect "$GOALRUN_RUN"
 ```
 
-Require whole-run exit 0, last_proof.whole_ledger_verified true and proof_stale false. A subset or an earlier revision cannot authorize delivery. Record sanitized results under the matching evidence revision. Recheck after changes. Route failures to write-tests or implementation.
+Require whole-run exit 0, last_proof.whole_ledger_verified true and proof_stale false. A subset or an earlier revision cannot authorize delivery. Keep final results outside the tracked tree. If any tracked evidence needs updating, commit it and repeat this stage before release. Route failures to write-tests or implementation.
 Before handing off to another controller, release ownership with the actual next step:
 
 ```sh
@@ -119,11 +121,11 @@ Run ./scripts/harness verify and require current evidence from the selected adap
 
 ### 6. Review the exact revision
 
-- [ ] Update required task records and reports. Record sanitized evidence per revision. Prepare a scoped commit with a trailer per feature such as Feature: F-0001 r2 using actual values.
 - [ ] Run review-code on the complete diff from the merge base. Use code-review-expert when installed. Obtain any required independent approval for the exact HEAD. Use fix-review for findings and repeat testing, verification and review after changes.
 
 ### 7. Open and follow the request
 
+- [ ] Compare HEAD with the verified commit and confirm the index and worktree remain clean. After any change, including an empty commit, resume verification at stage 5 and renew approval before pushing.
 - [ ] Use open-pr. Fill all 15 sections in order with evidence or a reason for N/A. Validate with python3 .harness/tools/description.py BODY.md --base BASE_SHA using the actual merge base.
 - [ ] With authorization and current approval, push using git push -u origin BRANCH through the hook. Update an existing request instead of creating a duplicate. Without authorization keep a local draft.
 <!-- github:start -->
