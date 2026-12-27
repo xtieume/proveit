@@ -171,7 +171,7 @@ Run sync to upgrade existing folder features. Each .harness/features/F-NNNN/
 contains feature.json and generated requirements.md, testcases.md and
 dependencies.json. Edit requirements and cases in the linked source spec.
 Edit dependency and check mappings in feature.json. Review history.md after
-each revision. Add decisions and rationale to decisions.md, and store only
+each revision. Record implementation steps and rollback in plan.md. Add decisions and rationale to decisions.md, and store only
 sanitized evidence under evidence/ by revision and tested commit. Never
 treat a generated folder or historical result as current proof.
 

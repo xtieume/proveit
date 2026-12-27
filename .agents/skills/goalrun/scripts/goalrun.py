@@ -108,28 +108,29 @@ def load(path):
     if not os.path.exists(path):
         raise Misuse(f'no ledger at {path}')
     rows, seen = [], set()
-    for raw in open(path, encoding='utf-8-sig'):
-        line = raw.rstrip('\n')
-        if not line.strip() or line.lstrip().startswith('#'):
-            continue
-        parts = [p.strip() for p in line.split('\t')] + ['', '']
-        if len(parts) < 5:
-            raise Misuse(f'malformed row (need at least 3 tab-separated fields): {line!r}')
-        rid, what, check, deliverable, brk = parts[:5]
-        if not rid:
-            raise Misuse(f'row with empty id: {line!r}')
-        if rid in seen:
-            raise Misuse(f'duplicate id {rid!r} — every row needs its own name')
-        if not check:
-            raise Misuse(f'{rid}: empty check — `sh -c ""` exits 0 and decides nothing')
-        if check == 'MANUAL' or check.startswith('MANUAL '):
-            raise Misuse(f'{rid}: MANUAL row needs an owner — write MANUAL:<owner>')
-        deliverable = '' if deliverable in NONE else deliverable
-        if check.startswith('MANUAL:') and deliverable:
-            raise Misuse(f'{rid}: a MANUAL row is decided by a person and cannot also name '
-                         f'a deliverable — a row belongs to a decider or a file, not both')
-        seen.add(rid)
-        rows.append(Row(rid, what, check, deliverable, '' if brk in NONE else brk))
+    with open(path, encoding='utf-8-sig') as stream:
+        for raw in stream:
+            line = raw.rstrip('\n')
+            if not line.strip() or line.lstrip().startswith('#'):
+                continue
+            parts = [p.strip() for p in line.split('\t')] + ['', '']
+            if len(parts) < 5:
+                raise Misuse(f'malformed row (need at least 3 tab-separated fields): {line!r}')
+            rid, what, check, deliverable, brk = parts[:5]
+            if not rid:
+                raise Misuse(f'row with empty id: {line!r}')
+            if rid in seen:
+                raise Misuse(f'duplicate id {rid!r} — every row needs its own name')
+            if not check:
+                raise Misuse(f'{rid}: empty check — `sh -c ""` exits 0 and decides nothing')
+            if check == 'MANUAL' or check.startswith('MANUAL '):
+                raise Misuse(f'{rid}: MANUAL row needs an owner — write MANUAL:<owner>')
+            deliverable = '' if deliverable in NONE else deliverable
+            if check.startswith('MANUAL:') and deliverable:
+                raise Misuse(f'{rid}: a MANUAL row is decided by a person and cannot also name '
+                             f'a deliverable — a row belongs to a decider or a file, not both')
+            seen.add(rid)
+            rows.append(Row(rid, what, check, deliverable, '' if brk in NONE else brk))
     return rows
 
 
@@ -715,15 +716,16 @@ def load_signatures(path=None):
     sigs = {}
     if not os.path.exists(path):
         return sigs
-    for raw in open(path, encoding='utf-8-sig'):
-        line = raw.rstrip('\n')
-        if not line.strip() or line.lstrip().startswith('#'):
-            continue
-        parts = [p.strip() for p in line.split('\t')] + ['']
-        if len(parts) < 5:
-            continue
-        sigs[parts[0]] = dict(zip(('who', 'date', 'what_hash', 'note', 'scope_hash'),
-                                  parts[1:6] + [''] * (6 - len(parts))))
+    with open(path, encoding='utf-8-sig') as stream:
+        for raw in stream:
+            line = raw.rstrip('\n')
+            if not line.strip() or line.lstrip().startswith('#'):
+                continue
+            parts = [p.strip() for p in line.split('\t')] + ['']
+            if len(parts) < 5:
+                continue
+            sigs[parts[0]] = dict(zip(('who', 'date', 'what_hash', 'note', 'scope_hash'),
+                                      parts[1:6] + [''] * (6 - len(parts))))
     return sigs
 
 

@@ -100,14 +100,21 @@ def bundle(root, key, item, old, record, text, changes, local, encode, digest):
                             f"Spec SHA-256: `{item['spec']}`\n\n"
                             f"Acceptance: {', '.join(record['acceptance']) or 'pending'}\n").encode()
 
+    item["authored"] = {}
     for name, body in {
+        "plan.md": ("## Scope and dependencies\n\nList affected modules, owners and prerequisites.\n\n"
+                    "## Implementation steps\n\n| Requirement | Change | Check | Expected result |\n"
+                    "| --- | --- | --- | --- |\n\n## Rollback\n\nRecord the recovery procedure and verification."),
         "decisions.md": "Record the decision, alternatives, reason and affected requirements here.",
         "evidence/README.md": ("Use NN_YYYY-MM-DD_sha.md under rN with the actual test date. Link the case, command, expected and "
                                "actual result. Redact secrets and private data. Earlier runs remain historical."),
     }.items():
         path = file(name)
         if not path.exists():
+            if name in old.get("authored", {}):
+                raise ValueError(f"{key}: restore deleted {name}")
             changes[path] = f"# {key} · {name.split('.')[0].split('/')[0].title()}\n\n{body}\n".encode()
+        item["authored"][name] = digest(changes[path] if path in changes else path.read_bytes())
 
 
 def reconcile_features(root, specs, index, previous, changes, checks, local, encode, digest):

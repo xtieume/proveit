@@ -31,6 +31,9 @@ class HarnessTest(unittest.TestCase):
         self.cli("setup", "--check", code=1)
         self.assertFalse(self.profile.exists())
         self.cli("setup")
+        self.assertIn(".testcases/runs/", (self.root / ".gitignore").read_text())
+        for name in (".testcases/goalrun.lock", ".testcases/runs/demo/manifest.json"):
+            subprocess.run(["git", "check-ignore", "-q", name], cwd=self.root, check=True)
         hook = self.root / ".git/hooks/pre-push"
         self.assertEqual(hook.read_bytes(), (self.root / ".githooks/pre-push").read_bytes())
         hook.write_text("custom")
@@ -249,6 +252,25 @@ class HarnessTest(unittest.TestCase):
         data["skills"] = ["absent"]
         file.write_text(json.dumps(data))
         self.cli("sync", code=2)
+
+    def test_authored_plan(self):
+        self.cli("feature", "--title", "Reservation")
+        folder = self.root / ".harness/features/F-0001"
+        plan = folder / "plan.md"
+        self.assertIn("Rollback", plan.read_text())
+        plan.write_text("Keep the booking rollback procedure")
+        self.cli("sync")
+        spec = self.specs / "F-0001/spec.md"
+        spec.write_text(spec.read_text().replace("revision: 1", "revision: 2"))
+        self.cli("sync")
+        self.assertEqual(plan.read_text(), "Keep the booking rollback procedure")
+        for name in ("plan.md", "decisions.md", "evidence/README.md"):
+            path = folder / name
+            data = path.read_bytes()
+            path.unlink()
+            self.cli("sync", code=2)
+            path.write_bytes(data)
+        self.cli("sync", "--check")
 
     def test_feature_bundle(self):
         self.cli("feature", "--title", "Booking")

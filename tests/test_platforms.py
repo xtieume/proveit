@@ -45,6 +45,16 @@ class Platforms(unittest.TestCase):
         self.call("sync", "--check", tool=self.copy)
         self.assertEqual(ci.read_text().count("/.gitlab/proveit.yml"), 1)
 
+    def test_setup_gitlab_project_owned_jobs(self):
+        self.call("setup", "--platform", "gitlab")
+        ci = self.root / ".gitlab-ci.yml"
+        self.assertIn("/.gitlab/proveit.yml", ci.read_text())
+        updated = ci.read_text() + "unit:\n  script: python3 -m unittest\n"
+        ci.write_text(updated)
+        self.call("setup")
+        self.call("sync", "--check", tool=self.copy)
+        self.assertEqual(updated, ci.read_text())
+
     def test_gitlab(self):
         subprocess.run(["git","init","-q",self.root],check=True)
         subprocess.run(["git","-C",self.root,"remote","add","origin","git@gitlab.com:team/app.git"],check=True)

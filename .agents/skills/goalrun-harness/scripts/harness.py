@@ -289,7 +289,10 @@ def install(root, args, old, changes):
                          ".gitlab-ci.yml"):
                 files[name] = assets / "gitlab" / name
             ci = local(root, ".gitlab-ci.yml")
-            if ci.exists() and ci.name not in managed and ci.read_bytes() != files[ci.name].read_bytes():
+            if args.action == "setup" and not ci.exists() and ci.name not in managed and ".gitlab/proveit.yml" not in managed:
+                changes[ci] = b'include:\n  - local: "/.gitlab/proveit.yml"\n'
+                files[".gitlab/proveit.yml"] = files.pop(ci.name)
+            elif ci.exists() and ci.name not in managed and ci.read_bytes() != files[ci.name].read_bytes():
                 files[".gitlab/proveit.yml"] = files.pop(ci.name)
         for name, src in files.items():
             path = local(root, name)
@@ -314,7 +317,7 @@ def install(root, args, old, changes):
             raise ValueError(f"managed file changed or missing: {name}")
     if ".gitlab/proveit.yml" in managed:
         ci = local(root, ".gitlab-ci.yml")
-        raw = ci.read_bytes() if ci.exists() else b""
+        raw = changes[ci] if ci in changes else ci.read_bytes() if ci.exists() else b""
         # Only extend a single, unambiguous top-level block list. Never
         # reinterpret flow-style YAML, aliases or a project's stage ordering.
         block = re.findall(rb"(?m)^include:[ \t]*\n((?:  [^\n]*\n?)+)", raw)
@@ -391,6 +394,14 @@ def reconcile(root, args):
         stamp = old.pop("generated_sha256", None)
         if old.get("schema") != 1 or stamp != digest(encode(old)):
             raise ValueError("manual changes or incompatible .harness/index.json; preserve and reconcile")
+    if args.action == "setup":
+        ignore = local(root, ".gitignore")
+        raw = ignore.read_bytes() if ignore.exists() else b""
+        missing = [pattern for pattern in (b".testcases/runs/", b".testcases/goalrun.lock")
+                   if pattern not in raw.splitlines()]
+        if missing:
+            line = b"\r\n" if b"\r\n" in raw else b"\n"
+            changes[ignore] = raw + (line if raw and not raw.endswith(b"\n") else b"") + line.join(missing) + line
     installed = install(root, args, old, changes)
     mapping = prepare_profile(root, old, changes, installed["platform"])
     mapping.update(installed)
