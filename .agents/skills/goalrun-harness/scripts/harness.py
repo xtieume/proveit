@@ -275,7 +275,7 @@ def install(root, args, old, changes):
         files = {name: base / name for name in (
             "AGENTS.md", "scripts/harness", ".githooks/pre-push", ".harness/tools/LICENSE")}
         files[".harness/tools/harness.py"] = source
-        for module in ("policy", "catalog", "gates", "features", "push"):
+        for module in ("policy", "catalog", "gates", "features", "push", "evidence"):
             files[f".harness/tools/{module}.py"] = source.with_name(module+".py")
         files[".harness/profile.schema.json"] = base / ".harness/profile.schema.json"
         files[".harness/tools/description.py"] = source.with_name("description.py")

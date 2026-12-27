@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 .agents/skills/goalrun-harness/scripts/test_harness.py
           python3 tests/test_gates.py
+          python3 tests/test_evidence.py
           python3 tests/test_push.py
           python3 tests/test_description.py
           python3 tests/test_project_template.py

@@ -85,7 +85,7 @@ def bundle(root, key, item, old, record, text, changes, local, encode, digest):
 
     for name, body in {
         "decisions.md": "Record the decision, alternatives, reason and affected requirements here.",
-        "evidence/README.md": ("Keep evidence by revision and commit. Link the case, command, expected and "
+        "evidence/README.md": ("Use NN_YYYY-MM-DD_sha.md under rN with the actual test date. Link the case, command, expected and "
                                "actual result. Redact secrets and private data. Earlier runs remain historical."),
     }.items():
         path = file(name)

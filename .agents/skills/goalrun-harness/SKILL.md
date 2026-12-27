@@ -143,3 +143,14 @@ Edit dependency and check mappings in feature.json. Review history.md after
 each revision. Add decisions and rationale to decisions.md, and store only
 sanitized evidence under evidence/ by revision and tested commit. Never
 treat a generated folder or historical result as current proof.
+
+### Evidence filenames
+
+Use `python3 .harness/tools/evidence.py .harness/features/F-0001/evidence/r3 2026-12-27 925050b`
+with the actual revision, recorded local test date and unique Git short ID.
+Fill the returned file with observations. The helper allocates the next number
+within the revision, starting at 01. Use only digits, underscores, hyphens
+and lowercase hexadecimal in the stem for Windows compatibility.
+Append `--rename` to move an existing SHA.md unchanged. Check references
+and verify the content after migration. Never infer the test date from the
+commit date or a fresh checkout. Keep undated legacy notes until confirmed.
