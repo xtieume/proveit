@@ -1,4 +1,4 @@
-<!-- Keep the headings. For an inapplicable section, write N/A and a reason.
+<!-- Keep all 15 headings in order. Fill every section with visible content. For an inapplicable section, write N/A and a reason.
 Use synthetic data. Redact credentials, personal information and private paths. -->
 
 ## Scope

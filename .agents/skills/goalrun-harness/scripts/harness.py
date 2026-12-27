@@ -254,10 +254,11 @@ def install(root, args, old, changes):
         files = {name: base / name for name in (
             "AGENTS.md", "scripts/harness", ".githooks/pre-push", ".harness/tools/LICENSE")}
         files[".harness/tools/harness.py"] = source
+        files[".harness/tools/description.py"] = source.with_name("description.py")
         files[".harness/tools/check.py"] = source.with_name("check.py")
         if platform in ("github", "both"):
             for name in (".github/ISSUE_TEMPLATE/feature.yml", ".github/PULL_REQUEST_TEMPLATE.md",
-                         ".github/workflows/harness.yml"):
+                         ".github/workflows/description.yml", ".github/workflows/harness.yml"):
                 files[name] = base / name
         if platform in ("gitlab", "both"):
             for name in (".gitlab/issue_templates/Feature.md", ".gitlab/merge_request_templates/Default.md",
@@ -272,7 +273,7 @@ def install(root, args, old, changes):
             current = path.read_bytes() if path.exists() else None
             if current is not None and current != raw:
                 if name not in managed and not name.startswith(".harness/tools/"):
-                    if name in (".github/workflows/harness.yml", ".gitlab/proveit.yml"):
+                    if name in (".github/workflows/description.yml", ".github/workflows/harness.yml", ".gitlab/proveit.yml"):
                         raise ValueError("workflow name occupied; preserve it and reconcile before init")
                     print("preserve project file", name)
                     continue

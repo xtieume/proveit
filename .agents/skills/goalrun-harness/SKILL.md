@@ -100,3 +100,11 @@ tests. Bind service tests to isolated resources within the granted scope.
   Export GOALRUN (engine path), GOALRUN_RUN and GOALRUN_TOKEN privately.
   Verify that the proof covers the whole ledger and is current. Other adapters
   can use different commands and evidence formats without changing project templates.
+
+## Change descriptions
+
+Always include all 15 template sections in order, including drafts and updates.
+Fill each with actual results or N/A and a concrete reason. State pending work
+explicitly. Never check an unverified item. Validate the body file before submission
+with `python3 .harness/tools/description.py BODY.md`. After GitLab description edits,
+start a new merge request pipeline. Require the description job in merge settings.

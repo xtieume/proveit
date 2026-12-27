@@ -5,3 +5,11 @@
 3. Map requirements to concrete cases. Record the input, observable result, and a counterexample for each case. Run each relevant tool from its module directory. Record missing dependencies, zero matches, skipped cases and remaining decisions.
 4. Run the project verifier through `./scripts/harness verify` to check the feature and dependent cases at the current revision. Run a controlled break and restore it in isolation. Require current evidence for every required check before claiming completion. Never change expected results just to pass.
 5. Recheck configuration before handing off. Include commands, observed counts, evidence, unverified cases and rollback notes in the change request. Keep secrets and raw local runs private.
+
+## Change descriptions
+
+Always include all 15 template sections in order, including drafts and updates.
+Fill each with actual results or N/A and a concrete reason. State pending work
+explicitly. Never check an unverified item. Validate the body file before submission
+with `python3 .harness/tools/description.py BODY.md`. After GitLab description edits,
+start a new merge request pipeline. Require the description job in merge settings.

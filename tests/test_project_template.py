@@ -53,7 +53,7 @@ class Starter(unittest.TestCase):
         for data in before:
             self.assertNotIn(b"goalrun", data.lower())
         adapter = self.project / ".harness/verify.sh"
-        adapter.write_text('exec python3 -m unittest discover -s cases\n')
+        adapter.write_text('exec python3 -B -m unittest discover -s cases\n')
         cases = self.project / "cases"
         cases.mkdir()
         case = cases / "test_price.py"
