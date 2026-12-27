@@ -19,29 +19,25 @@ def sources(root, kind, pattern):
     return entries
 
 
-def defaults(rules, stages):
-    result = {"rules": {}, "skills": {}}
-    for key, (title, text) in rules.items():
-        result["rules"][key] = f"---\ndescription: {title}\n---\n# {title}\n\n{text}\n"
-    for key, trigger, action, output, failure in stages:
-        steps = "\n".join(f"{number}. {sentence}" for number, sentence in
-                          enumerate(re.split(r"(?<=\.) (?=[A-Z])", action), 1))
-        if key in ("define-feature", "implement-feature", "verify-feature"):
-            steps = action
-        result["skills"][key] = (
-            f"---\nname: {key}\ndescription: {trigger}.\n---\n# {trigger}\n\n"
-            "## Inputs\n\nRead .harness/workflow.md, applicable project rules and the current request. "
-            "For existing features read feature.json and its linked spec. Use .harness/profile.json "
-            "for module checks and provider policy.\n\n"
-            f"## Procedure\n\n{steps}\n\n## Handoff\n\n{output}\n\n## On failure\n\n{failure}\n")
-    return result
+def template(root, key, local, changes):
+    path = local(root, f".harness/tools/templates/{key}.md")
+    return (changes[path] if path in changes else path.read_bytes()).decode("utf8")
+
+
+def parse_stage(key, text):
+    try:
+        trigger = text.split("\ndescription: ", 1)[1].splitlines()[0].rstrip(".")
+        action, tail = text.split("\n## Procedure\n", 1)[1].split("\n## Handoff\n", 1)
+        output, failure = tail.split("\n## On failure\n", 1)
+    except (IndexError, ValueError) as exc:
+        raise ValueError(f"invalid stage template: {key}") from exc
+    return key, trigger, action.strip(), output.strip(), failure.strip()
 
 
 def implementation(root, profile, mapping, local, changes):
     """Keep the shared workflow intact. Render only the project-specific slots."""
     import shlex
-    template = local(root, ".harness/tools/implement-feature.md.tmpl")
-    raw = changes[template] if template in changes else template.read_bytes()
+    text = template(root, "implement-feature", local, changes)
     adapter = local(root, ".harness/verify.sh")
     script = changes[adapter] if adapter in changes else adapter.read_bytes()
     settings = [f"Base branch: {profile.get('branches', {}).get('base', 'main')}. Provider: {mapping['platform']}."]
@@ -54,27 +50,23 @@ def implementation(root, profile, mapping, local, changes):
     notes = local(root, ".harness/implementation.md")
     if notes.is_file():
         settings.extend(["", notes.read_text(encoding="utf8").strip()])
-    provider = []
-    if mapping["platform"] in ("github", "both"):
-        provider.append("- GitHub: gh pr list --head BRANCH, gh pr create --base BASE --head BRANCH --title TITLE --body-file BODY.md, gh pr checks --watch.")
-    if mapping["platform"] in ("gitlab", "both"):
-        provider.append('- GitLab: glab mr list --source-branch BRANCH, glab mr create --target-branch BASE --source-branch BRANCH --title TITLE --description "$(cat BODY.md)", glab ci status.')
-    text = raw.decode("utf8")
-    if not (profile.get("verification", {}).get("adapter") == ".harness/verify.sh"
-            and b"GOALRUN_TOKEN" in script and b"GOALRUN_RUN" in script):
-        text = re.sub(r"<!-- default:start -->.*?<!-- default:end -->",
-                      "Use the selected verifier's initialization and ownership rules.", text, flags=re.S)
-        text = re.sub(r"<!-- proof:start -->.*?<!-- proof:end -->",
-                      "Run ./scripts/harness verify and require current evidence from the selected adapter.", text, flags=re.S)
-    parts = {"PROJECT": "\n".join(settings), "PROVIDER": "\n".join(provider)}
-    return re.sub(r"{{(PROJECT|PROVIDER)}}", lambda m: parts[m[1]], text)
+    default = (profile.get("verification", {}).get("adapter") == ".harness/verify.sh"
+               and b"GOALRUN_TOKEN" in script and b"GOALRUN_RUN" in script)
+    for key in ("default", "proof", "custom-default", "custom-proof", "github", "gitlab"):
+        keep = (mapping["platform"] in (key, "both") if key in ("github", "gitlab")
+                else default != key.startswith("custom-"))
+        text = re.sub(rf"<!-- {key}:start -->\n(.*?)<!-- {key}:end -->",
+                      lambda match: match[1].rstrip() if keep else "", text, flags=re.S)
+    return text.replace("{{PROJECT}}", "\n".join(settings))
+
 
 
 def catalog(root, changes, local, digest, old, mapping):
     sync_agents = runpy.run_path(str(Path(__file__).with_name("sync_agents.py")))["sync_agents"]
     definitions = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))
-    stages = definitions["STAGES"]
-    templates = defaults(definitions["RULES"], stages)
+    templates = {"skills": {}, "rules": {}}
+    for key, source in definitions["TEMPLATES"].items():
+        templates[source.split("/")[0]][key] = template(root, key, local, changes)
     config = local(root, ".harness/bindings.json")
     bindings = json.loads(config.read_bytes()) if config.exists() else {}
     if not isinstance(bindings, dict) or bindings.keys() - templates.keys():
@@ -173,7 +165,8 @@ def catalog(root, changes, local, digest, old, mapping):
                   "For feature requests start with implement-feature. Follow the bound sources above.",
                   "Project approval and publication rules take precedence.", ""])
     lines.extend(f"- {role}: {key}" for role, key in result["workflow"]["skills"].items())
-    lines.extend(["", definitions["DELIVERY"], ""])
+    stages = [parse_stage(key, text) for key, text in templates["skills"].items()]
+    lines.extend(["", template(root, "workflow", local, changes).strip(), ""])
     lines.extend(["", "## Review policy", "",
                   "Use `code-review-expert` when available, alongside any required project reviewer. "
                   "If unavailable, use the checklist below and identify the actual review method. "

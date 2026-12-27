@@ -274,7 +274,18 @@ def install(root, args, old, changes):
         base = assets / "proveit"
         files = {name: base / name for name in (
             "AGENTS.md", "scripts/harness", ".githooks/pre-push", ".harness/tools/LICENSE")}
-        files[".harness/tools/implement-feature.md.tmpl"] = assets / "skills/implement-feature/SKILL.md.tmpl"
+        legacy = ".harness/tools/implement-feature.md.tmpl"
+        if legacy in managed:
+            previous = local(root, legacy)
+            if previous.is_file():
+                if digest(previous.read_bytes()) != managed[legacy]:
+                    raise ValueError("preserve manual changes to " + legacy)
+                changes[previous] = None
+            del managed[legacy]
+        registry = runpy.run_path(str(source.with_name("lifecycle.py")))["TEMPLATES"]
+        for key, name in registry.items():
+            files[f".harness/tools/templates/{key}.md"] = assets / name
+        files[".harness/tools/templates/workflow.md"] = assets / "workflow.md"
         files[".harness/tools/harness.py"] = source
         for module in ("policy", "catalog", "gates", "features", "push", "evidence", "lifecycle", "sync_agents"):
             files[f".harness/tools/{module}.py"] = source.with_name(module+".py")

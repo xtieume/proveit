@@ -60,6 +60,9 @@ REQ-0001-02: Reject without creating a session
 
 Reconcile existing lines against the spec. Follow the project's document and case reviews. Keep permanent IDs. Confirm coverage before writing tests.
 <!-- default:end -->
+<!-- custom-default:start -->
+Use the selected verifier's initialization and ownership rules.
+<!-- custom-default:end -->
 
 ### 3. Plan and write failing tests
 
@@ -110,6 +113,9 @@ python3 "$GOALRUN" release "$GOALRUN_RUN" --token "$GOALRUN_TOKEN" --note "Revie
 unset GOALRUN_TOKEN
 ```
 <!-- proof:end -->
+<!-- custom-proof:start -->
+Run ./scripts/harness verify and require current evidence from the selected adapter.
+<!-- custom-proof:end -->
 
 ### 6. Review the exact revision
 
@@ -120,7 +126,12 @@ unset GOALRUN_TOKEN
 
 - [ ] Use open-pr. Fill all 15 sections in order with evidence or a reason for N/A. Validate with python3 .harness/tools/description.py BODY.md --base BASE_SHA using the actual merge base.
 - [ ] With authorization and current approval, push using git push -u origin BRANCH through the hook. Update an existing request instead of creating a duplicate. Without authorization keep a local draft.
-{{PROVIDER}}
+<!-- github:start -->
+- GitHub: gh pr list --head BRANCH, gh pr create --base BASE --head BRANCH --title TITLE --body-file BODY.md, gh pr checks --watch.
+<!-- github:end -->
+<!-- gitlab:start -->
+- GitLab: glab mr list --source-branch BRANCH, glab mr create --target-branch BASE --source-branch BRANCH --title TITLE --description "$(cat BODY.md)", glab ci status.
+<!-- gitlab:end -->
 - [ ] Use monitor-ci to read checks and review threads at the submitted SHA. Fix actionable failures on the same branch. Recheck before updating the request. Never merge or release without separate authorization.
 
 ## Handoff

@@ -19,7 +19,7 @@ requested project and never install from the target project's own scripts.
    tests and hooks. Read instruction bodies and infer equivalent roles.
    BEFORE invoking setup, init, feature or sync, enumerate all existing rule
    and skill sources (including hidden .agents and .claude directories).
-   Compare each body with scripts/lifecycle.py. For every role choose reuse
+   Compare each body with assets/skills/ and assets/rules/. For every role choose reuse
    by name, bind an equivalent source, or generate a missing role. Write all
    mappings to .harness/bindings.json now. Running setup first can leave
    redundant default skills even after correcting the mapping.
@@ -28,7 +28,7 @@ requested project and never install from the target project's own scripts.
    the generated pre-push hook in a free default Git hook location.
 3. Handle every agent follow-up yourself. Integrate existing launchers,
    mirror commands, custom checks and hooks without dropping prior behavior.
-   Use assets/skills/implement-feature/SKILL.md.tmpl as the shared procedure.
+   Use assets/skills/implement-feature/SKILL.md as the shared procedure.
    Write project-specific additions in .harness/implementation.md: entry points,
    commands by module, applicable design or migration rules, approval and rollback.
    Use facts from this checkout. Preserve existing notes. Keep the common procedure
@@ -215,7 +215,7 @@ procedures, approval rules and history intact.
 
 Read each source rule and skill body, including its trigger, commands, output
 and recovery actions. Compare project hooks and provider checks with the roles
-in scripts/lifecycle.py. Exact role names are reused automatically. For a
+in assets/skills/ and assets/rules/. Exact role names are reused automatically. For a
 different name that covers the same work, write project-owned
 `.harness/bindings.json` before the first sync, for example
 `{"skills":{"implement-feature":"implement-extension-change","verify-feature":"verify-worktrans"}}`.

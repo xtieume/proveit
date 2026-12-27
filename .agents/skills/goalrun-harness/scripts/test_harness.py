@@ -119,6 +119,19 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(data["workflow"]["skills"]["define-feature"], "create-feature")
         self.cli("sync", "--check")
 
+    def test_template_inventory(self):
+        assets = Path(__file__).resolve().parents[1] / "assets"
+        self.cli("setup")
+        for kind, pattern, count in (("skills", "*/SKILL.md", 11), ("rules", "*.md", 9)):
+            files = list((assets / kind).glob(pattern))
+            self.assertEqual(len(files), count)
+            for source in files:
+                target = self.root / ".agents" / source.relative_to(assets)
+                self.assertTrue(target.is_file())
+                if source.parent.name != "implement-feature":
+                    self.assertEqual(source.read_bytes(), target.read_bytes())
+        self.cli("sync", "--check")
+
     def test_feature_names(self):
         self.cli("setup")
         skills = self.root / ".agents/skills"
