@@ -400,6 +400,14 @@ def reconcile(root, args):
         changes[path] = raw
         ids.add(path.parent.name)
     mapping["features"] = index_features(root, specs, ids, old.get("features", {}), changes)
+    for key, item in mapping["features"].items():
+        path = local(root, f".harness/features/{key}/feature.json")
+        record = json.loads(changes[path] if path in changes else path.read_bytes())
+        for kind in ("rules", "skills"):
+            refs = record.get(kind, sorted(mapping[kind]))
+            if not isinstance(refs, list) or not refs or set(refs) - mapping[kind].keys():
+                raise ValueError(f"{key}: missing or unknown {kind}")
+            item[kind] = {name: mapping[kind][name]["sha256"] for name in refs}
     if old and mapping != old:
         print("Verification inputs changed. Recheck affected requirements before whole-ledger verification.")
     mapping["generated_sha256"] = digest(encode(mapping))

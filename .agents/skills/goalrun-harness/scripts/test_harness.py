@@ -149,6 +149,17 @@ class HarnessTest(unittest.TestCase):
         first.write_text(json.dumps({**json.loads(first.read_bytes()), "dependencies": ["F-0002"]}))
         self.assertIn("cycle", self.cli("sync", code=2))
 
+    def test_instruction_links(self):
+        self.cli("feature", "--title", "Inventory")
+        item = json.loads(self.profile.read_bytes())["features"]["F-0001"]
+        self.assertIn("verify-feature", item["skills"])
+        self.assertIn("verification", item["rules"])
+        file = self.root / ".harness/features/F-0001/feature.json"
+        data = json.loads(file.read_bytes())
+        data["skills"] = ["absent"]
+        file.write_text(json.dumps(data))
+        self.cli("sync", code=2)
+
     def test_manual(self):
         self.cli("init")
         self.profile.write_text('{"edited":true}')
