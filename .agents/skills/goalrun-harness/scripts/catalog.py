@@ -37,6 +37,39 @@ def defaults(rules, stages):
     return result
 
 
+def implementation(root, profile, mapping, local, changes):
+    """Keep the shared workflow intact. Render only the project-specific slots."""
+    import shlex
+    template = local(root, ".harness/tools/implement-feature.md.tmpl")
+    raw = changes[template] if template in changes else template.read_bytes()
+    adapter = local(root, ".harness/verify.sh")
+    script = changes[adapter] if adapter in changes else adapter.read_bytes()
+    settings = [f"Base branch: {profile.get('branches', {}).get('base', 'main')}. Provider: {mapping['platform']}."]
+    for module in mapping["modules"]:
+        settings.append(f"- {module['language']} in {module['cwd']} ({module['manifest']})")
+    for name, check in profile.get("checks", {}).items():
+        settings.append(f"- {name} in {check.get('cwd', '.')}: {shlex.join(check.get('argv', []))}")
+    if not profile.get("checks"):
+        settings.append("- No checks configured. Bind real tests before reporting verification.")
+    notes = local(root, ".harness/implementation.md")
+    if notes.is_file():
+        settings.extend(["", notes.read_text(encoding="utf8").strip()])
+    provider = []
+    if mapping["platform"] in ("github", "both"):
+        provider.append("- GitHub: gh pr list --head BRANCH, gh pr create --base BASE --head BRANCH --title TITLE --body-file BODY.md, gh pr checks --watch.")
+    if mapping["platform"] in ("gitlab", "both"):
+        provider.append('- GitLab: glab mr list --source-branch BRANCH, glab mr create --target-branch BASE --source-branch BRANCH --title TITLE --description "$(cat BODY.md)", glab ci status.')
+    text = raw.decode("utf8")
+    if not (profile.get("verification", {}).get("adapter") == ".harness/verify.sh"
+            and b"GOALRUN_TOKEN" in script and b"GOALRUN_RUN" in script):
+        text = re.sub(r"<!-- default:start -->.*?<!-- default:end -->",
+                      "Use the selected verifier's initialization and ownership rules.", text, flags=re.S)
+        text = re.sub(r"<!-- proof:start -->.*?<!-- proof:end -->",
+                      "Run ./scripts/harness verify and require current evidence from the selected adapter.", text, flags=re.S)
+    parts = {"PROJECT": "\n".join(settings), "PROVIDER": "\n".join(provider)}
+    return re.sub(r"{{(PROJECT|PROVIDER)}}", lambda m: parts[m[1]], text)
+
+
 def catalog(root, changes, local, digest, old, mapping):
     sync_agents = runpy.run_path(str(Path(__file__).with_name("sync_agents.py")))["sync_agents"]
     definitions = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))
@@ -60,6 +93,7 @@ def catalog(root, changes, local, digest, old, mapping):
         lines.append("No module detected. Configure a runner before claiming verification.")
     profile_path = local(root, ".harness/profile.json")
     profile = json.loads(changes[profile_path] if profile_path in changes else profile_path.read_bytes())
+    templates["skills"]["implement-feature"] = implementation(root, profile, mapping, local, changes)
     lines.extend(["", "## Check plan", "", "Preview a configured stage with "
                   "`python3 -I .harness/tools/gates.py STAGE --plan`. Run each applicable check "
                   "from its declared working directory. A plan alone is not evidence.", ""])

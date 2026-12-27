@@ -274,6 +274,7 @@ def install(root, args, old, changes):
         base = assets / "proveit"
         files = {name: base / name for name in (
             "AGENTS.md", "scripts/harness", ".githooks/pre-push", ".harness/tools/LICENSE")}
+        files[".harness/tools/implement-feature.md.tmpl"] = assets / "skills/implement-feature/SKILL.md.tmpl"
         files[".harness/tools/harness.py"] = source
         for module in ("policy", "catalog", "gates", "features", "push", "evidence", "lifecycle", "sync_agents"):
             files[f".harness/tools/{module}.py"] = source.with_name(module+".py")

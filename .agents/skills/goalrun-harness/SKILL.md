@@ -28,6 +28,11 @@ requested project and never install from the target project's own scripts.
    the generated pre-push hook in a free default Git hook location.
 3. Handle every agent follow-up yourself. Integrate existing launchers,
    mirror commands, custom checks and hooks without dropping prior behavior.
+   Use assets/skills/implement-feature/SKILL.md.tmpl as the shared procedure.
+   Write project-specific additions in .harness/implementation.md: entry points,
+   commands by module, applicable design or migration rules, approval and rollback.
+   Use facts from this checkout. Preserve existing notes. Keep the common procedure
+   and project-owned skills intact. Sync and read the rendered implementation skill.
    Link the workflow from the project's entry point. Route ordinary feature
    requests there to the bound implement-feature skill. Keep local procedures
    and fill gaps using the stage contracts through review and authorized PR/MR.

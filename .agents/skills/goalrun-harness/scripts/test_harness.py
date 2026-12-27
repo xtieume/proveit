@@ -91,6 +91,26 @@ class HarnessTest(unittest.TestCase):
             self.assertIn(key, verify)
         self.cli("sync", "--check")
 
+    def test_standalone_implementation(self):
+        self.put("pyproject.toml", '[project]\nname="shop"')
+        self.cli("setup")
+        path = self.root / ".agents/skills/implement-feature/SKILL.md"
+        text = path.read_text()
+        for key in ('init "$GOALRUN_RUN"', 'resume "$GOALRUN_RUN"', 'write-ledger',
+                    'whole_ledger_verified', 'proof_stale', 'scripts/harness verify',
+                    'pytest', 'gh pr create', 'Base branch: main'):
+            self.assertIn(key, text)
+        self.assertLess(text.index('init "$GOALRUN_RUN"'), text.index("Implement the smallest"))
+        self.put(".harness/implementation.md", "Run shop checks before review")
+        self.cli("sync")
+        self.assertIn("Run shop checks before review", path.read_text())
+        self.assertIn('init "$GOALRUN_RUN"', path.read_text())
+        self.cli("sync", "--check")
+        self.put(".harness/verify.sh", "#!/bin/sh\nexec custom-check\n")
+        self.cli("sync")
+        self.assertNotIn("GOALRUN_TOKEN", path.read_text())
+        self.cli("sync", "--check")
+
     def test_delivery_route(self):
         self.put(".agents/skills/verify-done/SKILL.md", "Keep signed checks")
         self.put(".harness/bindings.json", json.dumps({"skills": {"verify-feature": "verify-done"}}))
