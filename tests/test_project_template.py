@@ -22,14 +22,14 @@ class Starter(unittest.TestCase):
     def invoke(self, *args, installed=False, success=True):
         env = {"PATH": os.environ["PATH"], "HOME": str(self.project.parent)}
         if installed:
-            env["PROVEIT_HARNESS"] = str(SKILL)
+            env["HARNESS_HOME"] = str(SKILL)
         result = subprocess.run([self.command, *args], cwd=self.project.parent, env=env,
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
 
     def test_new_project(self):
         self.invoke("check", success=False)
-        self.assertFalse((self.project / ".harness/goalrun.json").exists())
+        self.assertFalse((self.project / ".harness/index.json").exists())
         self.invoke("init", installed=True)
         self.invoke("check")
         self.invoke("feature", "--title", "Reserve a seat", "--id", "F-0001")
@@ -45,6 +45,27 @@ class Starter(unittest.TestCase):
         self.invoke("check")
         self.assertEqual(before[spec], spec.read_bytes())
 
+    def test_swap_verifier(self):
+        self.invoke("init", installed=True)
+        stable = [self.project / name for name in ("AGENTS.md", ".github/PULL_REQUEST_TEMPLATE.md",
+                  ".github/workflows/harness.yml", "scripts/harness", ".harness/index.json")]
+        before = [p.read_bytes() for p in stable]
+        for data in before:
+            self.assertNotIn(b"goalrun", data.lower())
+        adapter = self.project / ".harness/verify.sh"
+        adapter.write_text('exec python3 -m unittest discover -s cases\n')
+        cases = self.project / "cases"
+        cases.mkdir()
+        case = cases / "test_price.py"
+        case.write_text("import unittest\nclass Price(unittest.TestCase):\n def test_price(self): self.assertEqual(100, 200)\n")
+        self.invoke("verify", success=False)
+        case.write_text(case.read_text().replace("200", "100"))
+        self.invoke("verify")
+        self.invoke("sync", installed=True)
+        self.invoke("lint")
+        self.assertEqual(before, [p.read_bytes() for p in stable])
+        self.assertIn("unittest", adapter.read_text())
+
     def test_preserve_existing_tools(self):
         tool = self.project / ".harness/tools/harness.py"
         tool.parent.mkdir(parents=True, exist_ok=True)
@@ -55,14 +76,14 @@ class Starter(unittest.TestCase):
     def test_review_contract(self):
         expected = ["Scope", "Summary", "Background and purpose", "Changes by component",
                     "Related issues", "Feature and revision", "Verification", "Acceptance criteria",
-                    "Goalrun proof", "Human review required", "Screenshots and Evidence",
+                    "Verification evidence", "Human review required", "Screenshots and Evidence",
                     "Implementation decisions", "Review focus", "Rollout and recovery", "Checklist"]
         for base in (ROOT, self.project, SKILL / "assets/gitlab"):
             path = base / (".gitlab/merge_request_templates/Default.md" if base.name == "gitlab"
                            else ".github/PULL_REQUEST_TEMPLATE.md")
             body = path.read_text()
             self.assertEqual([line[3:] for line in body.splitlines() if line.startswith("## ")], expected)
-            self.assertIn("proof_stale", body)
+            self.assertNotRegex(body.lower(), r"goalrun|whole_ledger|proof_stale|--verify")
             self.assertIn("| Requirement |", body)
             self.assertGreaterEqual(body.split("## Checklist")[1].count("- [ ]"), 7)
 

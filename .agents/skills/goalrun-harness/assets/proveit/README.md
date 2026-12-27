@@ -7,12 +7,12 @@ Use a new directory. Copy this tree including dotfiles. In an existing repositor
 Use a POSIX shell and Python 3. Point to the trusted installed skill directory containing `scripts/harness.py`. From the new project root:
 
 ```sh
-PROVEIT_HARNESS=/path/to/goalrun-harness ./scripts/harness init
+HARNESS_HOME=/path/to/installed-skill ./scripts/harness init
 ./scripts/harness check
 ./scripts/harness feature --title "Reserve a seat"
 ```
 
-Initialization saves the Python helper under `.harness/tools/` for offline use. Commit the helper, its bundled license, the generated `.harness/goalrun.json`, specs and scripts. Review upstream helper updates explicitly before replacing that file. Keep the project license separate.
+Initialization saves the Python helper under `.harness/tools/` for offline use. Commit the helper, its bundled license, the generated `.harness/index.json`, specs and scripts. Review upstream helper updates explicitly before replacing that file. Keep the project license separate.
 
 The first feature in an empty project uses `docs/specs/F-0001/spec.md`. Add the requirements and cases there before implementation. See [AGENTS.md](AGENTS.md) for review and verification.
 
@@ -29,3 +29,11 @@ if ! git config --get core.hooksPath >/dev/null; then
     mkdir -p "$(dirname "$hook")" && cp -n .githooks/pre-push "$hook"
 fi
 ```
+
+## Verification
+
+Run `./scripts/harness verify` after preparing the project verifier.
+The project owns `.harness/verify.sh`. Replace it to change tools. It runs at
+the repository root after configuration checks. Return zero only for current,
+complete evidence. Fail on missing tests, skipped required cases and errors.
+Keep credentials outside version control. Configuration lint never runs the verifier.

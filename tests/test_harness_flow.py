@@ -1,5 +1,6 @@
 """From an empty directory to a proven requirement, with no installed dependencies."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,8 +17,8 @@ class FeatureProof(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
 
-            def run(*argv, code=0):
-                proc = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=45)
+            def run(*argv, code=0, env=None):
+                proc = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=45)
                 self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
                 return proc.stdout
 
@@ -50,7 +51,7 @@ class FeatureProof(unittest.TestCase):
             (store / "goalrun/ledger.tsv").write_text(
                 "REQ-0001-01\tReject excess orders\tpython3 -B check_stock.py\t-\t"
                 "stock.py :: n <= stock :: n < stock\n")
-            out = run(sys.executable, ENGINE, "--run", "inventory", "--token", token, "--verify")
+            out = run(launcher, "verify", env=dict(os.environ, GOALRUN=str(ENGINE), GOALRUN_RUN="inventory", GOALRUN_TOKEN=token))
             self.assertIn("DONE", out)
             self.assertIn("VERIFIED", out)
             self.assertEqual(source.read_text(), original)

@@ -1,4 +1,4 @@
-"""Prepare a Goalrun command map. Discovery never executes project code."""
+"""Prepare a project command map. Discovery never executes project code."""
 import argparse
 import fcntl
 import hashlib
@@ -244,6 +244,11 @@ def install(root, args, old, changes):
     bundled = source == root / ".harness/tools/harness.py"
     if bundled and (not managed or platform != old.get("platform")):
         raise ValueError("run init from the installed skill to install platform assets")
+    adapter = local(root, ".harness/verify.sh")
+    if not adapter.is_file():
+        if bundled or (root / ".harness/index.json").exists():
+            raise ValueError("missing project verifier: .harness/verify.sh")
+        changes[adapter] = (assets / "adapters/goalrun.sh").read_bytes()
     if not bundled:
         base = assets / "proveit"
         files = {name: base / name for name in (
@@ -306,18 +311,28 @@ def install(root, args, old, changes):
 
 
 def reconcile(root, args):
-    dest = local(root, ".harness/goalrun.json")
+    dest = local(root, ".harness/index.json")
     specs = local(root, "docs/specs")
     template = local(root, "docs/specs/_template.md")
+    legacy = local(root, ".harness/goalrun.json")
+    if legacy.is_file() and not dest.exists():
+        if args.check:
+            raise ValueError("upgrade using the installed harness before checking")
+        previous = json.loads(legacy.read_bytes())
+        if previous.pop("generated_sha256", None) != digest(encode(previous)):
+            raise ValueError("preserve manually edited legacy index")
+        changes_legacy = previous
+    else:
+        changes_legacy = {}
     ids = feature_ids(specs)
     changes = {}
     mapping = discover(root)
-    old = {}
+    old = changes_legacy
     if dest.exists():
         old = json.loads(dest.read_bytes())
         stamp = old.pop("generated_sha256", None)
         if old.get("schema") != 1 or stamp != digest(encode(old)):
-            raise ValueError("manual changes or incompatible .harness/goalrun.json; preserve and reconcile")
+            raise ValueError("manual changes or incompatible .harness/index.json; preserve and reconcile")
     mapping.update(install(root, args, old, changes))
     if args.action == "feature":
         path, raw = new_spec(specs, ids, args, template.read_text(encoding="utf8") if template.exists() else TEMPLATE)

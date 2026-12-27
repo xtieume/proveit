@@ -11,7 +11,7 @@ class HarnessTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.profile = self.root / ".harness/goalrun.json"
+        self.profile = self.root / ".harness/index.json"
         self.specs = self.root / "docs/specs"
 
     def cli(self, *args, code=0):

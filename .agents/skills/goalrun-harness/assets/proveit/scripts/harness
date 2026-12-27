@@ -4,16 +4,20 @@ set -eu
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd -P)
 tool="$root/.harness/tools/harness.py"
 usage() {
-    echo "Usage: ./scripts/harness init | sync | lint | check | feature --title TITLE [--id F-0001]" >&2
+    echo "Usage: ./scripts/harness init | sync | lint | check | verify | feature --title TITLE [--id F-0001]" >&2
     exit 2
 }
 [ "$#" -ge 1 ] || usage
 action=$1
 shift
 case "$action" in
+    verify)
+        cd "$root"
+        python3 -I "$tool" sync --check --root .
+        exec sh .harness/verify.sh "$@" ;;
     init)
         [ "$#" -eq 0 ] || usage
-        source_dir=${PROVEIT_HARNESS:-"$root/.agents/skills/goalrun-harness"}
+        source_dir=${HARNESS_HOME:-"$root/.harness/bootstrap"}
         src="$source_dir/scripts/harness.py"
         if [ -f "$src" ]; then
             if [ -e "$tool" ] || [ -L "$tool" ]; then
@@ -35,7 +39,7 @@ case "$action" in
     *) usage ;;
 esac
 if [ ! -f "$tool" ]; then
-    echo "Set PROVEIT_HARNESS to the installed goalrun-harness directory and run ./scripts/harness init." >&2
+    echo "Set HARNESS_HOME to the installed setup directory and run ./scripts/harness init." >&2
     exit 1
 fi
 exec python3 -I "$tool" "$action" --root "$root" "$@"

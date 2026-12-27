@@ -49,11 +49,11 @@ A successful build alone cannot establish a behavioral requirement. -->
 | --- | --- | --- | --- | --- | --- |
 | | | | | | |
 
-## Goalrun proof
+## Verification evidence
 
-- Run ID, verified commit and report link:
-- Whole-ledger `--verify` exit code, `whole_ledger_verified` and `proof_stale`:
-- Deliberate break, failing case and result after restoration:
+- Verified revision, environment and report link:
+- Scope checked, result and how the evidence was matched to this revision:
+- Reproduction before the fix and result after the fix:
 - Lost coverage, changed checks, waivers or remaining gaps:
 
 ## Human review required
@@ -85,7 +85,7 @@ rollback steps and how to confirm recovery. Flag irreversible operations. -->
 - [ ] Specification, revision and affected documentation are current.
 - [ ] Regression tests cover the changed behavior and relevant failure paths.
 - [ ] Dependent features and shared contracts have been checked.
-- [ ] Harness lint passed for the proposed revision.
+- [ ] Project checks passed for the proposed revision.
 - [ ] Evidence matches the submitted code and lists skipped or unverified work.
 - [ ] No credentials or private data appear in changes, logs or attachments.
 - [ ] Required owners and manual reviewers have been identified.

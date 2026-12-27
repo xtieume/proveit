@@ -89,7 +89,7 @@ class Platforms(unittest.TestCase):
             git("commit", "-qm", "changed manifest")
             git("push", upstream, "HEAD:refs/heads/demo", ok=False)
             self.call("sync", tool=self.copy)
-            git("add", ".harness/goalrun.json")
+            git("add", ".harness/index.json")
             git("commit", "-qm", "refresh")
             git("push", upstream, "HEAD:refs/heads/demo")
             self.assertEqual(git("rev-parse", "HEAD"), git("ls-remote", upstream, "refs/heads/demo").split()[0])

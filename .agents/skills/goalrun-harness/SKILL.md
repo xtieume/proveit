@@ -1,11 +1,11 @@
 ---
 name: goalrun-harness
-description: Use when asked to bootstrap or refresh a project's Goalrun test harness, connect existing runners across languages, or scaffold a feature folder with a versioned spec. Handles empty projects, mixed-language repositories, and existing verification profiles.
+description: Use when asked to bootstrap or refresh a project's test harness, connect existing runners across languages, or scaffold a feature folder with a versioned spec. Handles empty projects, mixed-language repositories, and existing verification profiles.
 ---
 
 # Goalrun Harness
 
-**Discovery records candidates. Only Goalrun can certify a feature.** Keep the
+**Discovery records candidates. Require evidence from the configured verifier.** Keep the
 project's commands, test names and review rules authoritative.
 
 ## Prepare the project
@@ -53,7 +53,7 @@ python3 .harness/tools/check.py --format go --case TestHold -- go test -json -co
 Choose a unique case name. A skipped, missing or ambiguous result blocks proof.
 For other formats use native project runners with equivalent count checks.
 
-Read `.harness/goalrun.json` as a generated index. Its `inputs` track manifests,
+Read `.harness/index.json` as a generated index. Its `inputs` track manifests,
 lockfiles and the original profile. Resolve `runners[].ref` from that profile's
 `checks` or `verification.runners`. Prefer the existing project launcher to
 preserve its filtering and result handling. Inspect each candidate before
@@ -90,13 +90,13 @@ tests. Bind service tests to isolated resources within the granted scope.
   Separate preparation errors, timeouts and assertion failures. If starting
   from scratch, use a disposable example, break it, confirm that same case
   fails, restore, rerun and clean up. Report only harness readiness for this.
-- [ ] Give Goalrun the explicit feature spec and run ID. For example,
-  `python3 "$GOALRUN" init hold-v1 --goal "Hold a room" --spec docs/specs/F-0001/spec.md`
-  where `GOALRUN` points to the installed Goalrun engine. Resume an existing
-  run using its original baseline. Follow Goalrun's controller and ledger
-  instructions. Map each requirement to a runnable case and discriminating
-  break. Use docs-review for source gaps and testcase for case coverage.
-- [ ] Rerun affected cases when source, tools, spec or runner changes. Widen
-  scope for shared files or uncertain impact. Use `--only` for diagnosis.
-  Require current whole-ledger `--verify` proof before claiming completion.
-  Report changed paths, modules, actual cases run, blockers and proof scope.
+- [ ] Inspect the project-owned `.harness/verify.sh`. Use the selected verifier's
+  preparation steps and run `./scripts/harness verify` for final evidence.
+  Existing custom launchers need an equivalent entrypoint. Preserve the adapter
+  during upgrades. Changing it invalidates prior results. Repeat affected checks
+  and require fresh evidence for the entire scope before declaring completion.
+- [ ] The default [Goalrun adapter](assets/adapters/goalrun.sh) requires a prepared
+  run. Follow the installed Goalrun instructions for spec, ledger and mutations.
+  Export GOALRUN (engine path), GOALRUN_RUN and GOALRUN_TOKEN privately.
+  Verify that the proof covers the whole ledger and is current. Other adapters
+  can use different commands and evidence formats without changing project templates.
