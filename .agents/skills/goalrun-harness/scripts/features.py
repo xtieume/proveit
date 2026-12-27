@@ -73,6 +73,23 @@ def bundle(root, key, item, old, record, text, changes, local, encode, digest):
             changes[path] = raw
         item["documents"][name] = digest(raw)
 
+    archive = file("evidence")
+    paths = []
+    if archive.exists():
+        pending = [archive]
+        while pending:
+            for entry in pending.pop().iterdir():
+                relative = entry.relative_to(archive).as_posix()
+                file("evidence/" + relative)  # Reject links before descending.
+                if entry.is_dir():
+                    pending.append(entry)
+                elif relative != "README.md" and entry.is_file():
+                    paths.append(relative)
+    missing = sorted(set(old.get("evidence", [])) - set(paths))
+    if missing:
+        raise ValueError(f"{key}: restore missing evidence: {missing}")
+    item["evidence"] = sorted(paths)
+
     history = file("history.md")
     previous = history.read_text(encoding="utf8") if history.exists() else f"# {key} · Revision history\n"
     marker = f"## r{rev}"

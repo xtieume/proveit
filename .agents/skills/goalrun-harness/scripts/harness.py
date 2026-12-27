@@ -1,6 +1,6 @@
 """Prepare a project command map. Discovery never executes project code."""
 import argparse
-import fcntl
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -112,13 +112,13 @@ def discover(root, profile_bytes=None):
             for key, entry in sorted(entries.items()):
                 folder = local(root, entry.get("cwd", "."))
                 state = "candidate" if folder.is_dir() else "missing-directory"
-                runners.append({"ref": group + "." + key, "cwd": str(folder.relative_to(root)),
+                runners.append({"ref": group + "." + key, "cwd": folder.relative_to(root).as_posix(),
                                 "status": state})
     for base, dirs, names in os.walk(root, onerror=fail_walk):
         folder = Path(base)
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP
                          and not (folder / d).is_symlink())
-        cwd = str(folder.relative_to(root))
+        cwd = folder.relative_to(root).as_posix()
         refs = [item["ref"] for item in runners if item["cwd"] == cwd]
         if "manifest.json" in names and "package.json" not in names:
             extension = local(root, folder.relative_to(root) / "manifest.json")
@@ -127,7 +127,7 @@ def discover(root, profile_bytes=None):
             except (ValueError, UnicodeError):
                 manifest = None
             if isinstance(manifest, dict) and manifest.get("manifest_version") in (2, 3):
-                inputs[str(extension.relative_to(root))] = digest(extension.read_bytes())
+                inputs[extension.relative_to(root).as_posix()] = digest(extension.read_bytes())
                 tests = sorted(str(path.relative_to(folder)) for path in
                                local(root, folder.relative_to(root) / "tests").glob("*.test.*")
                                if path.suffix in (".js", ".cjs", ".mjs") and not path.is_symlink())
@@ -141,7 +141,7 @@ def discover(root, profile_bytes=None):
             if not path.is_file():
                 raise ValueError(f"expected file: {path}")
             raw = path.read_bytes()
-            inputs[str(path.relative_to(root))] = digest(raw)
+            inputs[path.relative_to(root).as_posix()] = digest(raw)
             status = "candidate"
             if name == "package.json":
                 package = json.loads(raw)
@@ -419,11 +419,36 @@ def reconcile(root, args):
     if dest in changes:
         changes[dest] = changes.pop(dest)
     for path, raw in changes.items():
-        print(("would write " if args.check else "write ") + str(path.relative_to(root)))
+        print(("would write " if args.check else "write ") + path.relative_to(root).as_posix())
         if not args.check:
             publish(path, raw)
     print(f"{len(mapping['modules'])} modules, {len(mapping['runners'])} profile references; no tests executed")
     return int(args.check and bool(changes))
+
+
+@contextmanager
+def project_lock(root):
+    if os.name == "nt":
+        import msvcrt
+        # Keep a stable inode outside the checkout, even for read-only checks.
+        key = digest(os.fsencode(os.path.normcase(root)))
+        path = Path(tempfile.gettempdir()) / f"harness-{key}.lock"
+        with path.open("a+b") as handle:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+        finally:
+            os.close(fd)
 
 
 def main():
@@ -439,12 +464,8 @@ def main():
         parser.error("--title and --id require feature")
     try:
         root = args.root.resolve(strict=True)
-        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with project_lock(root):
             return reconcile(root, args)
-        finally:
-            os.close(fd)
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         print(f"harness: {exc}", file=sys.stderr)
         return 2

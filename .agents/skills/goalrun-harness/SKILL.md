@@ -154,3 +154,7 @@ and lowercase hexadecimal in the stem for Windows compatibility.
 Append `--rename` to move an existing SHA.md unchanged. Check references
 and verify the content after migration. Never infer the test date from the
 commit date or a fresh checkout. Keep undated legacy notes until confirmed.
+
+Run sync after adding evidence. Indexed paths are retained across revisions.
+Restore missing files before syncing. Only rename legacy notes before their
+first sync. Keep indexed originals when adding new notes.
