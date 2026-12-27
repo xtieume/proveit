@@ -128,7 +128,7 @@ def discover(root, profile_bytes=None):
                 manifest = None
             if isinstance(manifest, dict) and manifest.get("manifest_version") in (2, 3):
                 inputs[extension.relative_to(root).as_posix()] = digest(extension.read_bytes())
-                tests = sorted(str(path.relative_to(folder)) for path in
+                tests = sorted(path.relative_to(folder).as_posix() for path in
                                local(root, folder.relative_to(root) / "tests").glob("*.test.*")
                                if path.suffix in (".js", ".cjs", ".mjs") and not path.is_symlink())
                 modules.append({"cwd": cwd, "language": "javascript", "manifest": "manifest.json",
@@ -429,18 +429,32 @@ def reconcile(root, args):
 @contextmanager
 def project_lock(root):
     if os.name == "nt":
-        import msvcrt
-        # Keep a stable inode outside the checkout, even for read-only checks.
+        import ctypes
+        from ctypes import wintypes
+        # Global namespace spans sessions and does not depend on TEMP or TMP.
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel.CreateMutexW
+        create.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+        create.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.ReleaseMutex.argtypes = kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
         key = digest(os.fsencode(os.path.normcase(root)))
-        path = Path(tempfile.gettempdir()) / f"harness-{key}.lock"
-        with path.open("a+b") as handle:
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        handle = create(None, False, rf"Global\ProveitHarness-{key}")
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            result = kernel.WaitForSingleObject(handle, 0)
+            if result == 258:  # WAIT_TIMEOUT
+                raise BlockingIOError("project synchronization already in progress")
+            if result not in (0, 0x80):  # Acquired or abandoned by a terminated owner.
+                raise ctypes.WinError(ctypes.get_last_error())
             try:
                 yield
             finally:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                kernel.ReleaseMutex(handle)
+        finally:
+            kernel.CloseHandle(handle)
     else:
         import fcntl
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
