@@ -29,6 +29,18 @@ def native_profile(root, profile):
                    for names in gates.values()))
 
 
+OWN_INSTRUCTIONS = 20                            # More rules and skills than Proveit itself would add.
+
+
+def rich_instructions(root):
+    """True before a first setup when the project already maintains many rules and skills."""
+    if any((root / ".harness" / name).exists() for name in ("index.json", "goalrun.json")):
+        return False                             # Regular install that lost its profile. Keep reporting it.
+    hosts = [host for host in (".claude", ".agents") if (root / host).is_dir()]
+    return sum(1 for host in hosts for pattern in ("rules/*.md", "skills/*/SKILL.md")
+               for _ in (root / host).glob(pattern)) >= OWN_INSTRUCTIONS
+
+
 def profile_path_for(root):
     """Locate Proveit's profile. A native harness keeps .harness/profile.json to itself."""
     primary, coexist = root / PROFILE, root / COEXIST / "profile.json"
@@ -38,7 +50,7 @@ def profile_path_for(root):
     if coexist.with_name("index.json").is_file():
         return coexist
     if not primary.is_file():
-        return primary
+        return coexist if rich_instructions(root) else primary
     profile = json.loads(primary.read_bytes())
     if not isinstance(profile, dict):
         raise ValueError("profile: expected object")

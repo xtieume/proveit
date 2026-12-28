@@ -227,6 +227,12 @@ Coexistence activates when `.harness/profile.json` has none of Proveit's marks
 `gates` or `checks` use a shape Proveit cannot read, such as a list of gate
 objects. Invalid Proveit profiles still raise errors.
 
+It also activates on a first setup when the project has no `.harness/profile.json`
+and already keeps 20 or more rules and skills under `.claude` and `.agents`, so
+setup does not edit each of them. To integrate with those files instead, create
+`.harness/profile.json` with `{"schema": 1, "discovery": "auto", "checks": {}}`
+before setup.
+
 1. Run the trusted installed command
    `python3 -I "$HARNESS" setup --root .`. Proveit creates its profile,
    tools, launcher and workflow guide under `.harness/proveit/`.

@@ -198,7 +198,9 @@ def coexist_catalog(root, folder, changes, local, digest, old, followups):
     roles = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))["TEMPLATES"]
     lines = [
         "# Proveit alongside the project harness", "",
-        "Follow the [native profile](../profile.json) for project policy.",
+        ("Follow the [native profile](../profile.json) for project policy."
+         if local(root, ".harness/profile.json").is_file()
+         else "Follow the project's own rules and skills for project policy."),
         "Configure verification commands in [Proveit's profile](profile.json).", "",
         f"Preview the test gate with `./{folder}/harness gate test --plan`.",
         f"Run `./{folder}/harness gate test` and record a deliberate failure and a pass.",

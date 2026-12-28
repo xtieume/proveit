@@ -113,7 +113,7 @@ Ask for a feature in plain language. For example, type **Add password reset**. T
 
 </details>
 
-When a project already has its own harness, Proveit can use `.harness/proveit/` for its profile, tools and workflow guide. Run `./.harness/proveit/harness status` to check readiness. The project keeps its own rules, specs, CI, hooks and templates.
+When a project already has its own harness, or 20 or more rules and skills, Proveit uses `.harness/proveit/` for its profile, tools and workflow guide. Run `./.harness/proveit/harness status` to check readiness. The project keeps its own rules, specs, CI, hooks and templates.
 
 Setup is complete once the agent connects the project's commands and checks that the workflow works. If you start with no tests, you still need runnable checks to verify a feature. Goalrun runs on macOS and Linux. It does not run directly on Windows.
 

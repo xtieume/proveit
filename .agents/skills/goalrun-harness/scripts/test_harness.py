@@ -95,6 +95,35 @@ class HarnessTest(unittest.TestCase):
         self.assertFalse((self.root / ".harness/proveit").exists())
         self.assertFalse((self.root / ".gitignore").exists())
 
+    def test_many_project_instructions_coexist(self):
+        for number in range(12):
+            self.put(f".claude/rules/rule-{number}.md", f"rule {number}")
+        for number in range(7):
+            self.put(f".agents/skills/skill-{number}/SKILL.md", f"skill {number}")
+        regular = self.root / ".harness/profile.json"
+        self.assertEqual(harness.profile_path_for(self.root), regular)
+        self.put(".agents/rules/extra.md", "extra")
+        before = {path: path.read_bytes() for path in self.root.rglob("*.md")}
+        self.put(".harness/index.json", "{}")
+        self.assertEqual(harness.profile_path_for(self.root), regular)
+        (self.root / ".harness/index.json").unlink()
+        self.cli("setup")
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertFalse(regular.exists())
+        self.assertFalse((self.root / "AGENTS.md").exists())
+        self.assertNotIn("../profile.json", (self.root / ".harness/proveit/workflow.md").read_text())
+        for path in list(before)[:5]:
+            path.unlink()                        # The installed mode stays when the count drops.
+        self.cli("sync")
+        self.cli("sync", "--check")
+
+    def test_many_project_instructions_can_opt_into_integration(self):
+        for number in range(20):
+            self.put(f".claude/rules/rule-{number}.md", f"rule {number}")
+        self.put(".harness/profile.json", '{"schema":1,"checks":{},"discovery":"auto"}')
+        self.cli("setup")
+        self.assertFalse((self.root / ".harness/proveit").exists())
+
     def test_native_profile_detection(self):
         locate = harness.profile_path_for
         native = [{"gates": [{"id": "unit"}]}, {"gates": {"unit": {"argv": ["make"]}}},
