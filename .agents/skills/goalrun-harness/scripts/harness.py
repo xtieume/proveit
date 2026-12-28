@@ -93,8 +93,17 @@ def discovery_filter(root, patterns):
             return matches(parts, rule[1:]) or bool(parts) and matches(parts[1:], rule)
         return bool(parts) and fnmatchcase(parts[0], rule[0]) and matches(parts[1:], rule[1:])
 
+    excluded = set()
+    if (root / ".git").exists():
+        listing = subprocess.run(["git", "ls-files", "-z", "--others", "--ignored",
+                                  "--exclude-standard", "--directory"], cwd=root, capture_output=True)
+        if listing.returncode:
+            raise ValueError("cannot enumerate Git exclusions")
+        excluded = {os.fsdecode(name).rstrip("/") for name in listing.stdout.split(b"\0") if name}
+
     def ignored(path):
-        return any(matches(path.relative_to(root).parts, rule) for rule in rules)
+        rel = path.relative_to(root)
+        return rel.as_posix() in excluded or any(matches(rel.parts, rule) for rule in rules)
 
     return ignored
 
@@ -327,7 +336,7 @@ def install(root, args, old, changes):
             files[f".harness/tools/templates/{key}.md"] = assets / name
         files[".harness/tools/templates/workflow.md"] = assets / "workflow.md"
         files[".harness/tools/harness.py"] = source
-        for module in ("policy", "catalog", "gates", "features", "push", "evidence", "lifecycle", "sync_agents"):
+        for module in ("policy", "catalog", "gates", "features", "push", "evidence", "lifecycle", "sync_agents", "ui_evidence"):
             files[f".harness/tools/{module}.py"] = source.with_name(module+".py")
         files[".harness/profile.schema.json"] = base / ".harness/profile.schema.json"
         files[".harness/tools/description.py"] = source.with_name("description.py")

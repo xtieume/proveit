@@ -268,3 +268,7 @@ Create missing roles on setup. For authored instructions keep the original text
 outside the harness markers. Edit local guidance outside those markers. Change
 bindings, languages or gates at their source, then sync. Conflicting edits inside
 a managed block require reconciliation. Restore deleted bound sources from Git.
+
+In a Git checkout discovery also respects Git exclusions for untracked inputs. discovery_ignore controls discovery only. Never use it to drop changed paths, skip explicit checks or narrow the verifier's fingerprint.
+
+For a UI project configure evidence.ui.argv and screens from the real project. Reuse an existing browser runner or write a small headless producer that takes the output directory as its final argument. Exercise a complete interaction and assert visible results. Bind test or release-check in hosted CI. Verify with the test gate on clean HEAD, inspect actual PNGs, then prove --check fails after tampering in a disposable copy. For reproducible environments set baseline_dir to approved PNGs. Keep it empty when no approved reference exists and disclose that limitation.

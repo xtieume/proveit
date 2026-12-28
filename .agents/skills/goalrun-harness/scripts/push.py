@@ -81,7 +81,7 @@ def main(remote):
         return
     ids = strings(profile["gates"].get("pre-push", []), "pre-push")
     ids = ids + requirements(profile, remote, all(not old.strip("0") for _, old in updates))
-    if ids:
+    if ids or profile.get("evidence", {}).get("ui", {}).get("argv"):
         profile["gates"]["push-selection"] = list(dict.fromkeys(ids))
         args = argparse.Namespace(stage="push-selection", changed=None, extra=[])
         # Nested test repositories must not inherit the hook's Git directory.

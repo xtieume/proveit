@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 import runpy
 import tempfile
@@ -49,6 +50,14 @@ class DiscoveryIgnore(unittest.TestCase):
                          [[["node", "--test", "tests/b.test.js"]], [["npm", "run", "test"]]])
         with patch.object(Path, "glob", side_effect=AssertionError("entered ignored tests")):
             self.assertFalse(self.scan(["package.json", "tests/**"])["modules"][0]["fallback_argv"])
+
+    def test_git_and_private_filters(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.put(".gitignore", "scratch/\ntracked/\n")
+        for name in ["scratch", "tracked", "demo", "app"]:
+            self.put(name + "/go.mod")
+        subprocess.run(["git", "add", "-f", "tracked/go.mod"], cwd=self.root, check=True)
+        self.assertEqual([m["cwd"] for m in self.scan(["demo/"])["modules"]], ["app", "tracked"])
 
     def test_invalid_patterns(self):
         for patterns in ("demo", [1], [""], ["../outside"], ["/tmp"], ["C:/absolute"]):

@@ -50,6 +50,18 @@ def affected(profile, changes):
 
 
 def plan(profile, args):
+    ui = profile.get("evidence", {}).get("ui", {})
+    only_ui = args.stage == "push-selection" and ui.get("argv") and not profile["gates"][args.stage]
+    commands = [] if only_ui else configured_plan(profile, args)
+    if (ui.get("argv") or ui.get("screens")) and args.stage in ("test", "verify", "pre-push", "push-selection", "release-check"):
+        tool = Path(__file__).with_name("ui_evidence.py")
+        cmd = [sys.executable, "-I", str(tool)]
+        commands[:0] = [("ui-capture", cmd, Path.cwd(), ui["timeout"] + 10),
+                        ("ui-check", cmd + ["--check"], Path.cwd(), 30)]
+    return commands
+
+
+def configured_plan(profile, args):
     if args.stage == "verify":
         adapter = project_path(profile["verification"]["adapter"])
         if not adapter.is_file() or args.extra:
