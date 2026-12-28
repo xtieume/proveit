@@ -48,6 +48,15 @@ class Evidence(unittest.TestCase):
             (root/"approved/sample.png").write_bytes(b"different")
             commit()
             run(*tool, ok=False)
+            data["evidence"]["ui"]["timeout"] = 1
+            profile.write_text(json.dumps(data))
+            child = 'import time; time.sleep(1.5); open("leak","w").close()'
+            (root/"render.py").write_text(f'import sys,time,subprocess; subprocess.Popen([sys.executable,"-c",{child!r}]); time.sleep(8)')
+            commit()
+            run(*tool, ok=False)
+            import time
+            time.sleep(1)
+            self.assertFalse((root/"leak").exists())
 
 
 if __name__ == "__main__":

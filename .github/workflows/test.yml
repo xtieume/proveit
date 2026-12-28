@@ -53,6 +53,7 @@ jobs:
           python3 tests/test_gates.py
           python3 tests/test_dependency_pins.py
           python3 tests/test_ui_evidence.py
+          python3 tests/test_runner_cleanup.py
           python3 tests/test_discovery_ignore.py
           python3 tests/test_evidence.py
           python3 tests/test_push.py

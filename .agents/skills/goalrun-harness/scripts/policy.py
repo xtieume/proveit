@@ -8,11 +8,11 @@ from pathlib import Path
 DEFAULTS = {
     "packages": {
         "goalrun": {
-            "scripts_sha256": "9904622018c0346d8dd9692186cfd6b4ceae2fe1705cfa047ee3909a2b398c60",
+            "scripts_sha256": "9b5619ec2279ad54f6bf1f2ece803a8633a5ccfa220354bd49af05cdda4a4107",
             "version": "2.1.5",
             "repo": "https://github.com/xtieume/proveit.git",
             "path": ".agents/skills/goalrun",
-            "commit": "bf79c66fbdcafcec3f122d58e0c995a2f5e2de33",
+            "commit": "ce7cef6ce2b3fda3196a1ba3375246024dc1b304",
             "plugin_glob": ".codex/plugins/cache/*/proveit/{version}/.agents/skills/goalrun/scripts/goalrun.py"
         },
         "code_review_expert": {

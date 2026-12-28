@@ -22,7 +22,7 @@ def run_case(argv, timeout):
                           start_new_session=os.name == "posix") as proc:
         try:
             stdout, _ = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
             if os.name == "posix":
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)

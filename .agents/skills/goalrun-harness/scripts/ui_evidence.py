@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import runpy
 
 
 def git(*args):
@@ -56,7 +57,10 @@ def main():
     else:
         pointer.unlink(missing_ok=True)
         folder = Path(tempfile.mkdtemp(prefix=head[:12]+"-", dir=root))
-        subprocess.run([*ui["argv"], str(folder)], check=True, timeout=ui["timeout"])
+        run_check = runpy.run_path(str(Path(__file__).with_name("gates.py")))["run_check"]
+        code = run_check([*ui["argv"], str(folder)], Path.cwd(), ui["timeout"])
+        if code:
+            raise ValueError(f"producer exited {code}")
     hashes = images(folder, names)
     if ui["baseline_dir"]:
         baseline = Path(ui["baseline_dir"]).resolve(strict=True)
