@@ -1,7 +1,7 @@
 ---
 id: F-0002
 title: "Introduce the project in three languages and keep reference guides in docs"
-revision: 1
+revision: 2
 issue: null
 allowed_paths:
   - README.md
@@ -10,6 +10,7 @@ allowed_paths:
   - docs/install.md
   - docs/contributing.md
   - docs/runs-and-reports.md
+  - docs/media/**
   - .harness/features/F-0002/**
   - docs/specs/F-0002/**
 required_checks: []
