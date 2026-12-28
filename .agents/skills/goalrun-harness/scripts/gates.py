@@ -15,6 +15,15 @@ import time
 LEDGER = ".harness/gate-runs.json"
 
 
+def check_def(profile, name):
+    """A gate name's definition, checks first then verification.runners, so a test
+    gate pointing at a runner is recorded and resolved like any other check."""
+    found = profile.get("checks", {}).get(name)
+    if not isinstance(found, dict):
+        found = profile.get("verification", {}).get("runners", {}).get(name)
+    return found if isinstance(found, dict) else None
+
+
 def gate_signature(check):
     """Bind a recorded outcome to the exact command and directory it ran."""
     return hashlib.sha256(json.dumps([check.get("cwd", "."), check.get("argv", [])],
@@ -157,9 +166,7 @@ def configured_plan(profile, args):
     selected = affected(profile, args.changed)
     commands = []
     for name in ids:
-        check = profile.get("checks", {}).get(name)
-        if check is None:
-            check = profile.get("verification", {}).get("runners", {}).get(name)
+        check = check_def(profile, name)
         if not isinstance(check, dict):
             raise ValueError(f"unknown or invalid runner: {name}")
         cwd = project_path(check.get("cwd", "."))
@@ -218,13 +225,13 @@ def main():
         if args.plan:
             print(json.dumps([name for name, *_ in commands]))
             return 0
-        checks = profile.get("checks", {})
         for name, argv, cwd, timeout in commands:
             print(f"running {name}", file=sys.stderr)
             code = run_check(argv, cwd, timeout)
-            # Record the real outcome of a plain gate run of a declared check.
-            if not args.extra and isinstance(checks.get(name), dict):
-                record_run(name, checks[name], code)
+            # Record the real outcome of a plain gate run of a declared check or runner.
+            definition = check_def(profile, name)
+            if not args.extra and definition is not None:
+                record_run(name, definition, code)
             if code:
                 return code if code > 0 else 128 - code
         return 0

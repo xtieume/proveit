@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
@@ -682,6 +683,15 @@ def completion_report(root):
                                             for v in waivers.values()):
         raise ValueError("profile.completion must map item names to non-empty reasons")
     checks = profile.get("checks", {}) if isinstance(profile.get("checks"), dict) else {}
+    runners = profile.get("verification", {}).get("runners", {}) if isinstance(
+        profile.get("verification", {}).get("runners"), dict) else {}
+
+    def definition(name):           # a gate name's check, checks first then verification.runners
+        found = checks.get(name)
+        if not isinstance(found, dict):
+            found = runners.get(name)
+        return found if isinstance(found, dict) else None
+
     gates = profile.get("gates", {}) if isinstance(profile.get("gates"), dict) else {}
     test_checks = gates.get("test") if isinstance(gates.get("test"), list) else []
     ledger = {}
@@ -702,7 +712,7 @@ def completion_report(root):
 
     def proven(name):
         # A real pass and a deliberate failure of the exact current command.
-        check = checks.get(name)
+        check = definition(name)
         entry = ledger.get(name)
         return (isinstance(check, dict) and isinstance(entry, dict)
                 and entry.get("sig") == gate_signature(check)
@@ -711,7 +721,7 @@ def completion_report(root):
     item("no_tests", not test_checks,
          "no check in the test gate; wire a test command traced to the project or record a reason")
     broken = sorted(name for stage in gates.values() if isinstance(stage, list)
-                    for name in stage if name in checks and not resolvable(root, checks[name]))
+                    for name in stage if definition(name) and not resolvable(root, definition(name)))
     item("untested", bool(broken), "gated checks cannot run as declared: " + ", ".join(broken))
     # status cannot see whether a command exercises anything, so it reads the
     # ledger gates.py writes when it actually runs a check. A real test must
@@ -727,11 +737,11 @@ def completion_report(root):
     item("generic_overview", bool(overview_path) and overview_path in index.get("scaffolds", {}),
          "00-project-overview is still the shipped frame; rewrite it for this project")
     if test_checks:
-        targets = ["gates.py test"]
+        targets = [["gates.py", "test"]]
         for name in test_checks:
-            check = checks.get(name)
+            check = definition(name)
             if isinstance(check, dict) and check.get("argv"):
-                targets.append(" ".join(check["argv"]))
+                targets.append(list(check["argv"]))
         item("no_ci_test", not ci_runs_test(root, targets),
              "no CI file runs the test gate or the project's test command (comments do not count)")
     # Every declared check must land in a gate or carry an explicit reason, so a
@@ -821,6 +831,8 @@ def _ci_executed(text):
                 i += 1
             continue
         if rest and rest[:1] != "#":                     # inline value
+            if rest[:1] == "[" and rest[-1:] == "]":     # single-line flow sequence
+                rest = rest[1:-1]
             raw.append(rest)
             continue
         while i < n:                                     # list items (may share the key column)
@@ -847,8 +859,34 @@ def _ci_executed(text):
     return executed
 
 
+def _token_match(ci, want):
+    """One CI token satisfies one target token: equal, or the same path basename
+    (so a bare `gates.py` target matches `.harness/tools/gates.py` in CI)."""
+    return ci == want or ci.endswith("/" + want)
+
+
+def _runs_sequence(tokens, target):
+    """True if target's tokens appear as a contiguous run in tokens, or wholly
+    inside one quoted token (so `bash -c 'go test ./...'` counts)."""
+    span = len(target)
+    for i in range(len(tokens) - span + 1):
+        if all(_token_match(tokens[i + j], target[j]) for j in range(span)):
+            return True
+    for tok in tokens:
+        if " " in tok or "\t" in tok:
+            try:
+                inner = shlex.split(tok)
+            except ValueError:
+                continue
+            if inner != [tok] and _runs_sequence(inner, target):
+                return True
+    return False
+
+
 def ci_runs_test(root, targets):
-    """True if a CI file really executes one of the target commands."""
+    """True if a CI file really executes one of the target commands. Each target is
+    a token list (argv); a CI command segment is matched by contiguous token run, so
+    quoted arguments stay intact and a mere substring in a longer word never counts."""
     files = []
     workflows = root / ".github/workflows"
     if workflows.is_dir():
@@ -858,7 +896,11 @@ def ci_runs_test(root, targets):
             files.append(root / extra)
     for path in files:
         for segment in _ci_executed(path.read_bytes().decode("utf8", "ignore")):
-            if any(target in segment for target in targets):
+            try:
+                tokens = shlex.split(segment)
+            except ValueError:
+                continue                          # a quote spanning lines: skip this segment
+            if any(target and _runs_sequence(tokens, target) for target in targets):
                 return True
     return False
 

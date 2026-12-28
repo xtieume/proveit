@@ -163,8 +163,9 @@ def prepare(profile, platform, modules, old):
         if selected:
             generated_test_gate = sorted(selected)
             profile["gates"]["test"] = generated_test_gate
+    known = checks.keys() | profile.get("verification", {}).get("runners", {}).keys()
     for stage, names in profile["gates"].items():
-        if not names or set(names) - checks.keys():
+        if not names or set(names) - known:
             raise ValueError(f"{stage}: empty or unknown checks")
     for stage in profile["release"].values():
         if stage not in profile["gates"]:

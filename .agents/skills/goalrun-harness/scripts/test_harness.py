@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -690,7 +691,7 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("ungated:host-games", report)
 
     def test_ci_runs_test_detects_real_jobs_not_comments(self):
-        targets = ["gates.py test", "go test ./..."]
+        targets = [["gates.py", "test"], ["go", "test", "./..."]]
         # A commented-out command must not count as a CI test job.
         self.put(".github/workflows/ci.yml",
                  "jobs:\n  t:\n    steps:\n      # - run: go test ./...\n      - run: echo build\n")
@@ -703,6 +704,58 @@ class HarnessTest(unittest.TestCase):
         self.put(".github/workflows/ci.yml",
                  "jobs:\n  t:\n    steps:\n      - run: python3 -I .harness/tools/gates.py test\n")
         self.assertTrue(harness.ci_runs_test(self.root, targets))
+
+    def test_status_matches_ci_test_with_quoted_args(self):
+        # The test command's argv carries a quoted argument. Joining argv with
+        # spaces and substring-searching the CI file missed the real job because
+        # the CI keeps the quotes; token matching sees it.
+        self.cli("init")
+        self.wire_test_gate(["pytest", "-k", "not slow"])
+        self.put(".github/workflows/test.yml",
+                 'jobs:\n  t:\n    steps:\n      - run: pytest -k "not slow"\n')
+        self.cli("sync")
+        report = self.cli("status", code=2)   # other gaps remain; the CI job is detected
+        self.assertNotIn("no_ci_test", report)
+
+    def _wire_runner_gate(self, argv, stage="test"):
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        # A gate name defined only under verification.runners, never in checks.
+        data.setdefault("verification", {})["runners"] = {
+            "suite": {"cwd": ".", "argv": argv, "timeout": 60}}
+        data["gates"] = {stage: ["suite"]}
+        profile.write_text(json.dumps(data))
+
+    def test_runner_gate_is_recorded_and_proven(self):
+        # A test gate pointing at a verification.runners entry must be recorded by
+        # gates.py and read by status just like a checks entry, or it can never
+        # complete.
+        self.cli("init")
+        self._wire_runner_gate(["sh", "-c", "test -f ran.ok"])
+        rule = self.root / ".agents/rules/00-project-overview.md"
+        rule.write_text("---\ndescription: Project entry points\n---\n# This project\n\nReal modules here.\n")
+        self.put(".github/workflows/test.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: sh -c 'test -f ran.ok'\n")
+        self.cli("sync")
+        (self.root / "ran.ok").write_text("")
+        self.assertEqual(self.run_gate("test"), 0)        # recorded pass
+        (self.root / "ran.ok").unlink()
+        self.assertNotEqual(self.run_gate("test"), 0)     # recorded deliberate failure
+        report = self.cli("status")                       # exit 0: runner recognised and proven
+        self.assertIn("complete", report)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_runner_gate_without_exec_is_reported(self):
+        # A runner whose program is not executable must block, not be silently
+        # skipped because the name is absent from checks.
+        self.cli("init")
+        (self.root / "bin").mkdir()
+        (self.root / "bin/run.sh").write_text("#!/bin/sh\n")   # left non-executable
+        self._wire_runner_gate(["bin/run.sh"])
+        self.cli("sync")
+        report = self.cli("status", code=2)
+        self.assertIn("untested", report)
+        self.assertIn("suite", report)
 
     def test_gate_ledger_ignored_on_init_and_sync(self):
         # A project set up with init (or upgraded with sync) runs a gate and gets
@@ -767,7 +820,7 @@ class HarnessTest(unittest.TestCase):
                 dest = root / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(text)
-                self.assertEqual(harness.ci_runs_test(root, [target]), want, name)
+                self.assertEqual(harness.ci_runs_test(root, [shlex.split(target)]), want, name)
 
     def test_record_run_survives_concurrent_writers(self):
         gates = Path(__file__).with_name("gates.py")
