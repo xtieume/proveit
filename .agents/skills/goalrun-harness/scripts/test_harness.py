@@ -152,8 +152,11 @@ class HarnessTest(unittest.TestCase):
         self.put(".harness/profile.json", '{"gates": [{"id": "unit"}]}')
         self.put("scripts/harness", "native")
         self.cli("setup")
-        self.put(".harness/proveit/profile.json", json.dumps(
-            {"schema": 1, "checks": {"unit": {"argv": ["true"]}}, "gates": {"test": ["unit"]}}))
+        path = self.root / ".harness/proveit/profile.json"
+        profile = json.loads(path.read_text())
+        profile["checks"]["unit"] = {"cwd": ".", "argv": ["true"], "timeout": 60}
+        profile["gates"]["test"] = ["unit"]
+        path.write_text(json.dumps(profile))
         self.cli("sync")
         for command, blocked in (("./scripts/harness gate test", True),
                                  ("./.harness/proveit/harness gate lint", True),
