@@ -1,5 +1,6 @@
 """Execute trusted project checks in profile order, or print their IDs with --plan."""
 import argparse
+from contextlib import contextmanager
 from fnmatch import fnmatchcase
 import hashlib
 import json
@@ -20,38 +21,47 @@ def gate_signature(check):
                                      sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+@contextmanager
 def _ledger_lock(path):
-    """Cross-process mutex for the ledger, kept out of the checkout (system temp)
-    so it never dirties the tree. O_CREAT|O_EXCL is atomic on every OS; a crashed
-    holder's stale lock is stolen after a grace period so it cannot wedge forever."""
+    """Serialize ledger writers with an OS-level advisory lock on a file in the
+    system temp dir, so the lock never dirties the checkout. The kernel drops the
+    lock when the holder exits or is killed, so a crashed writer never wedges the
+    ledger and no expiry, steal or lock-file removal is needed."""
     tag = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:16]
     lock = Path(tempfile.gettempdir()) / f"goalrun-gate-{tag}.lock"
-    deadline = time.time() + 10
-    while True:
-        try:
-            os.close(os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-            return lock
-        except FileExistsError:
+    fd = os.open(str(lock), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            while True:
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:                 # LK_LOCK gives up after ~10s; keep waiting
+                    continue
             try:
-                stale = time.time() - lock.stat().st_mtime > 30
-            except FileNotFoundError:
-                continue
-            if stale:
-                lock.unlink(missing_ok=True)
-                continue
-            if time.time() > deadline:
-                return None          # proceed unlocked rather than hang
-            time.sleep(0.05)
+                yield
+            finally:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def record_run(name, check, code):
     """Append a real outcome to the local, gitignored run ledger. The whole
-    read-modify-write runs under a lock, and the temp file is per-process, so
+    read-modify-write runs under an OS lock, and the temp file is per-process, so
     concurrent gate runs never lose a record or collide on the temp name."""
     path = Path(LEDGER)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lock = _ledger_lock(path)
-    try:
+    with _ledger_lock(path):
         try:
             ledger = json.loads(path.read_bytes()) if path.exists() else {}
         except ValueError:
@@ -68,9 +78,6 @@ def record_run(name, check, code):
         temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         temporary.write_bytes((json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode())
         temporary.replace(path)
-    finally:
-        if lock is not None:
-            lock.unlink(missing_ok=True)
 
 
 def strings(value, label):

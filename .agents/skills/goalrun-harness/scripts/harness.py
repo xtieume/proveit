@@ -755,16 +755,59 @@ def completion_report(root):
     return blockers, waived
 
 
+def _split_segments(value):
+    """Shell command segments a single CI value runs. Strips one layer of matching
+    outer quotes around the whole value (so `run: "go test"` really runs `go test`),
+    drops an end-of-line `#` comment outside quotes, and splits on `&&`, `||`, `;`
+    and `|` outside quotes. Quotes inside a segment are kept so a target that itself
+    contains quotes (e.g. `pytest -k "not slow"`) still matches verbatim. Segments
+    whose first word is `echo`, `printf` or `:` are dropped: they only print."""
+    v = value.strip()
+    if len(v) >= 2 and v[0] in "\"'" and v[-1] == v[0]:
+        v = v[1:-1]
+    segments, buf, quote, i, n = [], [], None, 0, len(v)
+    while i < n:
+        c = v[i]
+        if quote:
+            buf.append(c)
+            if c == quote:
+                quote = None
+            i += 1
+        elif c in "\"'":
+            quote = c
+            buf.append(c)
+            i += 1
+        elif c == "#" and (not buf or buf[-1].isspace()):  # end-of-line comment
+            break
+        elif v[i:i + 2] in ("&&", "||"):
+            segments.append("".join(buf))
+            buf = []
+            i += 2
+        elif c in ";|":
+            segments.append("".join(buf))
+            buf = []
+            i += 1
+        else:
+            buf.append(c)
+            i += 1
+    segments.append("".join(buf))
+    out = []
+    for seg in (s.strip() for s in segments):
+        if seg and seg.split(None, 1)[0] not in ("echo", "printf", ":"):
+            out.append(seg)
+    return out
+
+
 def _ci_executed(text):
-    """Commands a CI file actually executes, so a command only named, echoed as a
-    string, or trailing a comment never counts. Reads GitHub `run:` and GitLab
+    """Command strings a CI file actually executes, so a command only named, echoed
+    as a string, or trailing a comment never counts. Reads GitHub `run:` and GitLab
     `script`/`before_script`/`after_script` values (inline, block scalar or list
-    item); not a full YAML parser. Quoted arguments and end-of-line comments are
-    dropped so the search sees only the command skeleton."""
+    item); not a full YAML parser. The key column is the keyword's own column, so a
+    `- run:` block scalar stops before a later `name:` at the step's indentation."""
     indent = lambda line: len(line) - len(line.lstrip())
-    key = re.compile(r"^(\s*)(?:-\s+)?(run|script|before_script|after_script)\s*:\s*(.*)$")
+    key = re.compile(r"^(\s*(?:-\s+)?)(run|script|before_script|after_script)\s*:\s*(.*)$")
     lines = text.splitlines()
-    out, i, n = [], 0, len(lines)
+    raw, i, n = [], 0, len(lines)
     while i < n:
         match = key.match(lines[i])
         if not match:
@@ -774,29 +817,34 @@ def _ci_executed(text):
         i += 1
         if rest[:1] in ("|", ">"):                       # block scalar body
             while i < n and (not lines[i].strip() or indent(lines[i]) > base):
-                out.append(lines[i])
+                raw.append(lines[i])
                 i += 1
             continue
         if rest and rest[:1] != "#":                     # inline value
-            out.append(rest)
+            raw.append(rest)
             continue
-        while i < n and (not lines[i].strip() or indent(lines[i]) > base):  # list items
-            item, i = lines[i].strip(), i + 1
-            dash = re.match(r"-\s+(.*)$", item)
-            if not dash:
+        while i < n:                                     # list items (may share the key column)
+            stripped, ind = lines[i].strip(), indent(lines[i])
+            if not stripped:
+                i += 1
                 continue
-            value = dash.group(1)
+            is_dash = stripped == "-" or stripped.startswith("- ")
+            if not (ind > base or (ind == base and is_dash)):
+                break
+            i += 1
+            if not is_dash:
+                continue
+            value = stripped[1:].strip()
             if value[:1] in ("|", ">"):                  # block-scalar list item
-                while i < n and (not lines[i].strip() or indent(lines[i]) > base):
-                    out.append(lines[i])
+                while i < n and (not lines[i].strip() or indent(lines[i]) > ind):
+                    raw.append(lines[i])
                     i += 1
-            else:
-                out.append(value)
-    cleaned = []
-    for line in out:
-        bare = re.sub(r'"[^"]*"|\'[^\']*\'', " ", line)  # drop quoted arguments
-        cleaned.append(bare.split("#", 1)[0])            # drop an end-of-line comment
-    return "\n".join(cleaned)
+            elif value:
+                raw.append(value)
+    executed = []
+    for line in raw:
+        executed += _split_segments(line)
+    return executed
 
 
 def ci_runs_test(root, targets):
@@ -809,9 +857,9 @@ def ci_runs_test(root, targets):
         if (root / extra).is_file():
             files.append(root / extra)
     for path in files:
-        executed = _ci_executed(path.read_bytes().decode("utf8", "ignore"))
-        if any(target in executed for target in targets):
-            return True
+        for segment in _ci_executed(path.read_bytes().decode("utf8", "ignore")):
+            if any(target in segment for target in targets):
+                return True
     return False
 
 

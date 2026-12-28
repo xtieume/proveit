@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 _spec = importlib.util.spec_from_file_location("harness", Path(__file__).with_name("harness.py"))
@@ -726,32 +727,47 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual(gi.read_bytes(), before, f"{action}: --check wrote .gitignore")
 
     def test_ci_runs_test_ignores_strings_and_names(self):
-        targets = ["go test ./..."]
-        # A trailing comment on a real run line does not count.
-        self.put(".github/workflows/ci.yml",
-                 "jobs:\n  t:\n    steps:\n      - run: echo skip # go test ./...\n")
-        self.assertFalse(harness.ci_runs_test(self.root, targets))
-        # The command only inside an echo string argument does not count.
-        self.put(".github/workflows/ci.yml",
-                 'jobs:\n  t:\n    steps:\n      - run: echo "go test ./..."\n')
-        self.assertFalse(harness.ci_runs_test(self.root, targets))
-        # The command only in a step name does not count.
-        self.put(".github/workflows/ci.yml",
-                 "jobs:\n  t:\n    steps:\n      - name: go test ./...\n        run: echo build\n")
-        self.assertFalse(harness.ci_runs_test(self.root, targets))
-        # A real compound command still counts.
-        self.put(".github/workflows/ci.yml",
-                 "jobs:\n  t:\n    steps:\n      - run: cd pkg && go test ./... | tee out.log\n")
-        self.assertTrue(harness.ci_runs_test(self.root, targets))
-        # A block scalar still counts.
-        self.put(".github/workflows/ci.yml",
-                 "jobs:\n  t:\n    steps:\n      - run: |\n          export CGO_ENABLED=0\n          go test ./...\n")
-        self.assertTrue(harness.ci_runs_test(self.root, targets))
-        # A GitLab script list still counts (github file reset to a non-match).
-        self.put(".github/workflows/ci.yml",
-                 "jobs:\n  t:\n    steps:\n      - run: echo build\n")
-        self.put(".gitlab-ci.yml", "test:\n  before_script:\n    - go test ./...\n")
-        self.assertTrue(harness.ci_runs_test(self.root, targets))
+        T = "go test ./..."
+        G = "jobs:\n  t:\n    steps:\n"
+        # name, expected, kind (g=github, l=gitlab), file text, target
+        cases = [
+            # A command the CI really runs counts, however it is quoted or prefixed.
+            ("gh whole command quoted", True, "g", G + '      - run: "go test ./..."\n', T),
+            ("gh single-quoted", True, "g", G + "      - run: 'go test ./...'\n", T),
+            ("gh wrapped in bash -c", True, "g", G + "      - run: bash -c 'go test ./...'\n", T),
+            ("gh env prefix", True, "g", G + "      - run: CGO_ENABLED=0 go test ./...\n", T),
+            ("gh gate command", True, "g", G + "      - run: python3 -I .harness/tools/gates.py test\n",
+             "python3 -I .harness/tools/gates.py test"),
+            ("gh target keeps quotes", True, "g", G + '      - run: pytest -k "not slow"\n',
+             'pytest -k "not slow"'),
+            ("gitlab flow sequence", True, "l", 'test:\n  script: ["go test ./..."]\n', T),
+            ("gitlab quoted list item", True, "l", 'test:\n  script:\n    - "go test ./..."\n', T),
+            ("gitlab list at key column", True, "l", 'test:\n  script:\n  - go test ./...\n', T),
+            # A command only echoed, named or commented does not count.
+            ("gh echo unquoted", False, "g", G + "      - run: echo go test ./...\n", T),
+            ("gh echo quoted", False, "g", G + '      - run: echo "go test ./..."\n', T),
+            ("gh name after block", False, "g",
+             G + "      - run: |\n          echo hi\n        name: go test ./...\n", T),
+            ("gh printf", False, "g", G + "      - run: printf go test ./...\n", T),
+            # A trailing comment on a real run line does not count.
+            ("gh trailing comment", False, "g",
+             G + "      - run: echo skip # go test ./...\n", T),
+            # Real compound commands and block scalars still count.
+            ("gh compound with pipe", True, "g",
+             G + "      - run: cd pkg && go test ./... | tee out.log\n", T),
+            ("gh block scalar", True, "g",
+             G + "      - run: |\n          export CGO_ENABLED=0\n          go test ./...\n", T),
+            ("gitlab before_script list", True, "l",
+             "test:\n  before_script:\n    - go test ./...\n", T),
+        ]
+        for name, want, kind, text, target in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                rel = ".github/workflows/c.yml" if kind == "g" else ".gitlab-ci.yml"
+                dest = root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(text)
+                self.assertEqual(harness.ci_runs_test(root, [target]), want, name)
 
     def test_record_run_survives_concurrent_writers(self):
         gates = Path(__file__).with_name("gates.py")
@@ -768,6 +784,41 @@ class HarnessTest(unittest.TestCase):
         ledger = json.loads((self.root / ".harness/gate-runs.json").read_bytes())
         missing = [f"check{i}" for i in range(count) if f"check{i}" not in ledger]
         self.assertEqual(missing, [], f"lost {len(missing)} of {count} concurrent records")
+
+    def test_record_run_recovers_from_killed_lock_holder(self):
+        gates = Path(__file__).with_name("gates.py")
+        (self.root / ".harness").mkdir(parents=True, exist_ok=True)
+        ready = self.root / "held.flag"
+        hold = ("import sys, time, importlib.util;"
+                "from pathlib import Path;"
+                "s = importlib.util.spec_from_file_location('g', sys.argv[1]);"
+                "m = importlib.util.module_from_spec(s); s.loader.exec_module(m);"
+                "lock = m._ledger_lock(Path(m.LEDGER)); lock.__enter__();"
+                "Path(sys.argv[2]).write_text('held'); time.sleep(120)")
+        holder = subprocess.Popen([sys.executable, "-c", hold, str(gates), str(ready)],
+                                  cwd=self.root)
+        try:
+            deadline = time.time() + 10
+            while not ready.exists() and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ready.exists(), "lock holder never started")
+            holder.kill()                       # die without releasing the lock
+            holder.wait()
+            prog = ("import sys, importlib.util;"
+                    "s = importlib.util.spec_from_file_location('g', sys.argv[1]);"
+                    "m = importlib.util.module_from_spec(s); s.loader.exec_module(m);"
+                    "m.record_run('after', {'cwd': '.', 'argv': ['true']}, 0)")
+            start = time.time()
+            subprocess.run([sys.executable, "-c", prog, str(gates)], cwd=self.root,
+                           check=True, timeout=30)
+            elapsed = time.time() - start
+        finally:
+            if holder.poll() is None:
+                holder.kill()
+                holder.wait()
+        self.assertLess(elapsed, 8, "write stalled waiting on a dead holder's lock")
+        ledger = json.loads((self.root / ".harness/gate-runs.json").read_bytes())
+        self.assertIn("after", ledger)
 
     @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
     def test_resolvable_requires_executable_program(self):
