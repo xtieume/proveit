@@ -12,6 +12,43 @@ import sys
 import tempfile
 import time
 
+PROFILE = Path(".harness/profile.json")
+COEXIST = Path(".harness/proveit")
+
+
+def native_profile(root, profile):
+    """True when another harness owns this file: none of our marks, and a shape we cannot read."""
+    if "discovery" in profile or "packages" in profile or isinstance(profile.get("checks"), dict):
+        return False                             # Ours. Report mistakes instead of switching mode.
+    index = root / ".harness/index.json"
+    if index.is_file() and b'"generated_sha256"' in index.read_bytes():
+        return False                             # Installed earlier around a project-written profile.
+    gates = profile.get("gates", {})
+    return ("checks" in profile or not isinstance(gates, dict)
+            or any(not isinstance(names, list) or any(not isinstance(name, str) for name in names)
+                   for names in gates.values()))
+
+
+def profile_path_for(root):
+    """Locate Proveit's profile. A native harness keeps .harness/profile.json to itself."""
+    primary, coexist = root / PROFILE, root / COEXIST / "profile.json"
+    for path in (primary, primary.parent, coexist, coexist.parent):
+        if path.is_symlink():
+            raise ValueError(f"refusing symlink: {path}")
+    if coexist.with_name("index.json").is_file():
+        return coexist
+    if not primary.is_file():
+        return primary
+    profile = json.loads(primary.read_bytes())
+    if not isinstance(profile, dict):
+        raise ValueError("profile: expected object")
+    if native_profile(root, profile):
+        return coexist
+    if not isinstance(profile.get("gates", {}), dict):
+        raise ValueError("profile.gates: expected object")
+    return primary
+
+
 LEDGER = ".harness/gate-runs.json"
 
 
@@ -68,7 +105,7 @@ def record_run(name, check, code):
     """Append a real outcome to the local, gitignored run ledger. The whole
     read-modify-write runs under an OS lock, and the temp file is per-process, so
     concurrent gate runs never lose a record or collide on the temp name."""
-    path = Path(LEDGER)
+    path = profile_path_for(Path.cwd()).parent / Path(LEDGER).name
     path.parent.mkdir(parents=True, exist_ok=True)
     with _ledger_lock(path):
         try:
@@ -220,7 +257,7 @@ def main():
     parser.add_argument("--args", dest="extra", nargs=argparse.REMAINDER, default=[])
     args = parser.parse_args()
     try:
-        profile = json.loads(Path(".harness/profile.json").read_bytes())
+        profile = json.loads(profile_path_for(Path.cwd()).read_bytes())
         commands = plan(profile, args)
         if args.plan:
             print(json.dumps([name for name, *_ in commands]))

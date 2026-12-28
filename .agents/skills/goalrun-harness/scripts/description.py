@@ -1,6 +1,7 @@
 """Check the rendered change description, without executing submitted content."""
 import argparse
 import json
+import runpy
 import os
 from pathlib import Path
 import re
@@ -8,6 +9,8 @@ import sys
 import subprocess
 from fnmatch import fnmatchcase
 from urllib.parse import urlsplit
+
+profile_path_for = runpy.run_path(str(Path(__file__).with_name("gates.py")))["profile_path_for"]
 
 TITLES = (
     "Scope", "Summary", "Background and purpose", "Changes by component",
@@ -115,7 +118,7 @@ def covers(path, pattern):
 
 
 def protected_patterns(ref):
-    profile = ".harness/profile.json"
+    profile = profile_path_for(Path.cwd()).relative_to(Path.cwd()).as_posix()
     names = subprocess.check_output(["git", "ls-tree", "--name-only", ref, "--", profile], text=True)
     if not names.strip():
         return []
@@ -175,6 +178,8 @@ if __name__ == "__main__":
     parser.add_argument("file", nargs="?", type=Path)
     parser.add_argument("--base", help="base commit SHA for local file coverage checks")
     args = parser.parse_args()
+    if profile_path_for(Path.cwd()).parent.name == "proveit":
+        sys.exit("Use the project's own change description and feature reference checks.")
     base = args.base
     target = None
     head = "HEAD"

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 _spec = importlib.util.spec_from_file_location("harness", Path(__file__).with_name("harness.py"))
 harness = importlib.util.module_from_spec(_spec)
@@ -32,6 +33,91 @@ class HarnessTest(unittest.TestCase):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(data)
         return dest
+
+    def test_foreign_harness_coexists(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        owned = {
+            ".harness/profile.json": '{"schema":1,"gates":[{"id":"unit"}]}',
+            "scripts/harness/native": "native launcher",
+            ".claude/skills/implement-feature/SKILL.md": "native implementation",
+            ".agents/rules/local.md": "native rule",
+            ".github/PULL_REQUEST_TEMPLATE.md": "native review",
+            ".github/workflows/harness.yml": "native CI",
+            ".git/hooks/pre-push": "native hook",
+            "docs/specs/F-0001.md": "native specification",
+        }
+        for path, raw in owned.items():
+            self.put(path, raw)
+        self.assertIn("project's existing spec", self.cli("feature", "--title", "Example", code=2))
+        self.assertFalse((self.root / ".harness/proveit").exists())
+        output = self.cli("setup")
+        self.assertIn("agent follow-up:", output)
+        self.assertIn("no_tests", output)
+        for path, raw in owned.items():
+            self.assertEqual((self.root / path).read_text(), raw)
+        self.assertEqual(len(list((self.root / ".claude").rglob("*.md"))), 1)
+        self.assertFalse((self.root / ".github/workflows/description.yml").exists())
+        self.assertFalse((self.root / "docs/specs/_template.md").exists())
+        guide = (self.root / ".harness/proveit/workflow.md").read_text()
+        self.assertIn("../../.claude/skills/implement-feature/SKILL.md", guide)
+        self.assertIn("maintain-harness", guide)
+        self.cli("sync", "--check")
+        self.cli("sync", "--check")
+
+    def test_directory_launcher_with_proveit_profile(self):
+        self.put("scripts/harness/native")
+        self.put(".harness/profile.json", '{"schema":1,"checks":{},"discovery":"auto"}')
+        self.assertIn("./.harness/harness", self.cli("setup"))
+        self.assertFalse((self.root / ".harness/proveit").exists())
+        self.cli("sync", "--check")
+        launcher = self.root / ".harness/harness"
+        subprocess.run(["sh", str(launcher), "sync", "--check"], cwd=self.root, check=True)
+        self.assertIn("./.harness/harness sync", (self.root / "AGENTS.md").read_text())
+
+    def test_malformed_proveit_profile_does_not_switch_namespace(self):
+        self.put(".harness/profile.json", '{"schema":2,"checks":{},"gates":[],"discovery":"auto"}')
+        self.assertIn("profile.gates: expected object", self.cli("setup", code=2))
+        self.assertFalse((self.root / ".harness/proveit").exists())
+        self.assertFalse((self.root / ".gitignore").exists())
+
+    def test_native_profile_detection(self):
+        locate = harness.profile_path_for
+        native = [{"gates": [{"id": "unit"}]}, {"gates": {"unit": {"argv": ["make"]}}},
+                  {"gates": []}, {"checks": [{"run": "make"}]}]
+        ours = [{}, {"schema": 1, "verification": {"runners": {}}}, {"gates": {"test": ["unit"]}},
+                {"checks": {}, "discovery": "auto"}]
+        broken = [{"checks": {}, "gates": []}, {"discovery": "auto", "gates": []}, {"packages": {}, "gates": []}]
+        for profile in native:
+            self.put(".harness/profile.json", json.dumps(profile))
+            self.assertEqual(locate(self.root), self.root / ".harness/proveit/profile.json", profile)
+        for profile in ours:
+            self.put(".harness/profile.json", json.dumps(profile))
+            self.assertEqual(locate(self.root), self.root / ".harness/profile.json", profile)
+        for profile in broken:
+            self.put(".harness/profile.json", json.dumps(profile))
+            with self.assertRaisesRegex(ValueError, "profile.gates"):
+                locate(self.root)
+        self.put(".harness/index.json", '{"generated_sha256": "x"}')
+        self.put(".harness/profile.json", '{"gates": []}')
+        with self.assertRaisesRegex(ValueError, "profile.gates"):
+            locate(self.root)
+
+    def test_publish_failure_restores_original_files(self):
+        ignore = self.put(".gitignore", "unrelated\n")
+        original_publish = harness.publish
+
+        def fail_on_index(path, raw):
+            if path == self.profile:
+                raise OSError("simulated disk failure")
+            original_publish(path, raw)
+
+        args = harness.argparse.Namespace(action="init", check=False, platform=None)
+        with patch.object(harness, "publish", fail_on_index):
+            with self.assertRaisesRegex(OSError, "simulated disk failure"):
+                harness.reconcile(self.root, args)
+        self.assertEqual(ignore.read_text(), "unrelated\n")
+        self.assertFalse((self.root / ".harness").exists())
+        self.assertEqual(list(self.root.iterdir()), [ignore])
 
     @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
     def test_preserve_disabled_and_configured_hooks(self):

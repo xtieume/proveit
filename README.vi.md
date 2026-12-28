@@ -113,6 +113,8 @@ Gõ **Thêm chức năng đặt lại mật khẩu** như khi giao việc bình 
 
 </details>
 
+Khi dự án đã có harness riêng, Proveit có thể dùng `.harness/proveit/` cho hồ sơ, công cụ và hướng dẫn quy trình. Kiểm tra mức độ sẵn sàng bằng `./.harness/proveit/harness status`. Dự án giữ quy tắc, đặc tả, CI, hook và mẫu hiện có.
+
 Thiết lập chỉ xong khi agent đã nối các lệnh của dự án và chạy thử quy trình. Nếu dự án chưa có test, bạn vẫn cần phép kiểm tra chạy được để xác minh tính năng. Goalrun chạy trên macOS và Linux. Goalrun không chạy trực tiếp trên Windows.
 
 ## Một lần chạy Goalrun thực tế
