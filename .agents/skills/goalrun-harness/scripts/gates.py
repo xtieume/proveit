@@ -8,6 +8,7 @@ import signal
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 LEDGER = ".harness/gate-runs.json"
@@ -19,26 +20,57 @@ def gate_signature(check):
                                      sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def _ledger_lock(path):
+    """Cross-process mutex for the ledger, kept out of the checkout (system temp)
+    so it never dirties the tree. O_CREAT|O_EXCL is atomic on every OS; a crashed
+    holder's stale lock is stolen after a grace period so it cannot wedge forever."""
+    tag = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:16]
+    lock = Path(tempfile.gettempdir()) / f"goalrun-gate-{tag}.lock"
+    deadline = time.time() + 10
+    while True:
+        try:
+            os.close(os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return lock
+        except FileExistsError:
+            try:
+                stale = time.time() - lock.stat().st_mtime > 30
+            except FileNotFoundError:
+                continue
+            if stale:
+                lock.unlink(missing_ok=True)
+                continue
+            if time.time() > deadline:
+                return None          # proceed unlocked rather than hang
+            time.sleep(0.05)
+
+
 def record_run(name, check, code):
-    """Append a real outcome to the local, gitignored run ledger."""
+    """Append a real outcome to the local, gitignored run ledger. The whole
+    read-modify-write runs under a lock, and the temp file is per-process, so
+    concurrent gate runs never lose a record or collide on the temp name."""
     path = Path(LEDGER)
-    try:
-        ledger = json.loads(path.read_bytes()) if path.exists() else {}
-    except ValueError:
-        ledger = {}
-    if not isinstance(ledger, dict):
-        ledger = {}
-    entry = ledger.get(name)
-    signature = gate_signature(check)
-    # A changed command or directory invalidates the earlier record.
-    if not isinstance(entry, dict) or entry.get("sig") != signature:
-        entry = {"sig": signature}
-    entry["pass" if code == 0 else "fail"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    ledger[name] = entry
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes((json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode())
-    temporary.replace(path)
+    lock = _ledger_lock(path)
+    try:
+        try:
+            ledger = json.loads(path.read_bytes()) if path.exists() else {}
+        except ValueError:
+            ledger = {}
+        if not isinstance(ledger, dict):
+            ledger = {}
+        entry = ledger.get(name)
+        signature = gate_signature(check)
+        # A changed command or directory invalidates the earlier record.
+        if not isinstance(entry, dict) or entry.get("sig") != signature:
+            entry = {"sig": signature}
+        entry["pass" if code == 0 else "fail"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        ledger[name] = entry
+        temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        temporary.write_bytes((json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode())
+        temporary.replace(path)
+    finally:
+        if lock is not None:
+            lock.unlink(missing_ok=True)
 
 
 def strings(value, label):

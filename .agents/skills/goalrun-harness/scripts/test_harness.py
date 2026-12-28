@@ -703,6 +703,89 @@ class HarnessTest(unittest.TestCase):
                  "jobs:\n  t:\n    steps:\n      - run: python3 -I .harness/tools/gates.py test\n")
         self.assertTrue(harness.ci_runs_test(self.root, targets))
 
+    def test_gate_ledger_ignored_on_init_and_sync(self):
+        # A project set up with init (or upgraded with sync) runs a gate and gets
+        # an untracked .harness/gate-runs.json; without the ignore, push.py clean()
+        # refuses the push. The ignore must land for init and sync, not just setup.
+        for action in ("init", "sync"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                                action, "--root", str(root)], check=True, capture_output=True)
+                gi = root / ".gitignore"
+                self.assertTrue(gi.exists(), f"{action}: no .gitignore")
+                self.assertIn(b".harness/gate-runs.json", gi.read_bytes().splitlines(),
+                              f"{action}: ledger not ignored")
+                before = gi.read_bytes()
+                # A second pass changes nothing; --check never writes.
+                subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                                "sync", "--root", str(root)], capture_output=True)
+                self.assertEqual(gi.read_bytes(), before, f"{action}: second sync changed .gitignore")
+                subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                                "sync", "--check", "--root", str(root)], capture_output=True)
+                self.assertEqual(gi.read_bytes(), before, f"{action}: --check wrote .gitignore")
+
+    def test_ci_runs_test_ignores_strings_and_names(self):
+        targets = ["go test ./..."]
+        # A trailing comment on a real run line does not count.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: echo skip # go test ./...\n")
+        self.assertFalse(harness.ci_runs_test(self.root, targets))
+        # The command only inside an echo string argument does not count.
+        self.put(".github/workflows/ci.yml",
+                 'jobs:\n  t:\n    steps:\n      - run: echo "go test ./..."\n')
+        self.assertFalse(harness.ci_runs_test(self.root, targets))
+        # The command only in a step name does not count.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - name: go test ./...\n        run: echo build\n")
+        self.assertFalse(harness.ci_runs_test(self.root, targets))
+        # A real compound command still counts.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: cd pkg && go test ./... | tee out.log\n")
+        self.assertTrue(harness.ci_runs_test(self.root, targets))
+        # A block scalar still counts.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: |\n          export CGO_ENABLED=0\n          go test ./...\n")
+        self.assertTrue(harness.ci_runs_test(self.root, targets))
+        # A GitLab script list still counts (github file reset to a non-match).
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: echo build\n")
+        self.put(".gitlab-ci.yml", "test:\n  before_script:\n    - go test ./...\n")
+        self.assertTrue(harness.ci_runs_test(self.root, targets))
+
+    def test_record_run_survives_concurrent_writers(self):
+        gates = Path(__file__).with_name("gates.py")
+        (self.root / ".harness").mkdir(parents=True, exist_ok=True)
+        count = 20
+        prog = ("import sys, importlib.util;"
+                "s = importlib.util.spec_from_file_location('g', sys.argv[1]);"
+                "m = importlib.util.module_from_spec(s); s.loader.exec_module(m);"
+                "m.record_run(sys.argv[2], {'cwd': '.', 'argv': ['true']}, 0)")
+        procs = [subprocess.Popen([sys.executable, "-c", prog, str(gates), f"check{i}"],
+                                  cwd=self.root) for i in range(count)]
+        for p in procs:
+            p.wait()
+        ledger = json.loads((self.root / ".harness/gate-runs.json").read_bytes())
+        missing = [f"check{i}" for i in range(count) if f"check{i}" not in ledger]
+        self.assertEqual(missing, [], f"lost {len(missing)} of {count} concurrent records")
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_resolvable_requires_executable_program(self):
+        import stat
+        note = self.root / "note.txt"
+        note.write_text("not a program\n")
+        absolute = {"cwd": ".", "argv": [str(note)]}
+        self.assertFalse(harness.resolvable(self.root, absolute))  # exists but not executable
+        note.chmod(note.stat().st_mode | stat.S_IXUSR)
+        self.assertTrue(harness.resolvable(self.root, absolute))
+        (self.root / "bin").mkdir()
+        script = self.root / "bin/run.sh"
+        script.write_text("#!/bin/sh\n")
+        relative = {"cwd": ".", "argv": ["bin/run.sh"]}
+        self.assertFalse(harness.resolvable(self.root, relative))  # exists but not executable
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+        self.assertTrue(harness.resolvable(self.root, relative))
+
     def test_setup_declares_not_complete(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         output = self.cli("setup")

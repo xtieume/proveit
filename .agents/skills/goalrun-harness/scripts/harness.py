@@ -458,7 +458,7 @@ def reconcile(root, args):
         stamp = old.pop("generated_sha256", None)
         if old.get("schema") != 1 or stamp != digest(encode(old)):
             raise ValueError("manual changes or incompatible .harness/index.json; preserve and reconcile")
-    if args.action == "setup":
+    if args.action in ("setup", "init", "sync"):
         ignore = local(root, ".gitignore")
         raw = ignore.read_bytes() if ignore.exists() else b""
         missing = [pattern for pattern in (b".testcases/runs/", b".testcases/goalrun.lock", b".harness/gate-runs.json")
@@ -660,9 +660,10 @@ def resolvable(root, check):
         return False
     program = argv[0]
     if Path(program).is_absolute():
-        return Path(program).exists()
+        return Path(program).is_file() and os.access(program, os.X_OK)
     if "/" in program or program in (".", ".."):
-        return (cwd / program).exists()
+        target = cwd / program
+        return target.is_file() and os.access(target, os.X_OK)
     return shutil.which(program) is not None
 
 
@@ -754,8 +755,52 @@ def completion_report(root):
     return blockers, waived
 
 
+def _ci_executed(text):
+    """Commands a CI file actually executes, so a command only named, echoed as a
+    string, or trailing a comment never counts. Reads GitHub `run:` and GitLab
+    `script`/`before_script`/`after_script` values (inline, block scalar or list
+    item); not a full YAML parser. Quoted arguments and end-of-line comments are
+    dropped so the search sees only the command skeleton."""
+    indent = lambda line: len(line) - len(line.lstrip())
+    key = re.compile(r"^(\s*)(?:-\s+)?(run|script|before_script|after_script)\s*:\s*(.*)$")
+    lines = text.splitlines()
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        match = key.match(lines[i])
+        if not match:
+            i += 1
+            continue
+        base, rest = len(match.group(1)), match.group(3).rstrip()
+        i += 1
+        if rest[:1] in ("|", ">"):                       # block scalar body
+            while i < n and (not lines[i].strip() or indent(lines[i]) > base):
+                out.append(lines[i])
+                i += 1
+            continue
+        if rest and rest[:1] != "#":                     # inline value
+            out.append(rest)
+            continue
+        while i < n and (not lines[i].strip() or indent(lines[i]) > base):  # list items
+            item, i = lines[i].strip(), i + 1
+            dash = re.match(r"-\s+(.*)$", item)
+            if not dash:
+                continue
+            value = dash.group(1)
+            if value[:1] in ("|", ">"):                  # block-scalar list item
+                while i < n and (not lines[i].strip() or indent(lines[i]) > base):
+                    out.append(lines[i])
+                    i += 1
+            else:
+                out.append(value)
+    cleaned = []
+    for line in out:
+        bare = re.sub(r'"[^"]*"|\'[^\']*\'', " ", line)  # drop quoted arguments
+        cleaned.append(bare.split("#", 1)[0])            # drop an end-of-line comment
+    return "\n".join(cleaned)
+
+
 def ci_runs_test(root, targets):
-    """True if a CI file runs one of the target commands outside a comment."""
+    """True if a CI file really executes one of the target commands."""
     files = []
     workflows = root / ".github/workflows"
     if workflows.is_dir():
@@ -764,10 +809,8 @@ def ci_runs_test(root, targets):
         if (root / extra).is_file():
             files.append(root / extra)
     for path in files:
-        text = path.read_bytes().decode("utf8", "ignore")
-        # Drop whole-line YAML comments so a commented command never counts.
-        active = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-        if any(target in active for target in targets):
+        executed = _ci_executed(path.read_bytes().decode("utf8", "ignore"))
+        if any(target in executed for target in targets):
             return True
     return False
 
