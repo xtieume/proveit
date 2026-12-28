@@ -58,7 +58,7 @@ def main():
         pointer.unlink(missing_ok=True)
         folder = Path(tempfile.mkdtemp(prefix=head[:12]+"-", dir=root))
         run_check = runpy.run_path(str(Path(__file__).with_name("gates.py")))["run_check"]
-        code = run_check([*ui["argv"], str(folder)], Path.cwd(), ui["timeout"])
+        code = run_check([*ui["argv"], str(folder)], Path.cwd(), ui["timeout"], ui_producer=True)
         if code:
             raise ValueError(f"producer exited {code}")
     hashes = images(folder, names)

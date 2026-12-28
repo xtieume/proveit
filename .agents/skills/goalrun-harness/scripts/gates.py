@@ -94,7 +94,7 @@ def configured_plan(profile, args):
     return commands
 
 
-def run_check(argv, cwd, timeout, **kwargs):
+def run_check(argv, cwd, timeout, *, ui_producer=False, **kwargs):
     """Keep fixture servers in the check's process tree until timeout or interruption."""
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                else {"start_new_session": True})
@@ -108,15 +108,16 @@ def run_check(argv, cwd, timeout, **kwargs):
                                    stdin=subprocess.DEVNULL, timeout=10)
                 else:
                     wrapper = Path(__file__).with_name("ui_evidence.py")
-                    if list(map(os.fspath, argv)) == [sys.executable, "-I", str(wrapper)]:
-                        # Let the wrapper reap its isolated producer group first.
-                        child.send_signal(signal.SIGINT)
+                    is_wrapper = list(map(os.fspath, argv)) == [sys.executable, "-I", str(wrapper)]
+                    if is_wrapper or ui_producer:
+                        # Give the wrapper time to reap, and the producer time to
+                        # close browser processes it launched in other groups.
+                        os.killpg(child.pid, signal.SIGINT)
                         try:
-                            child.wait(timeout=3)
+                            child.wait(timeout=3 if is_wrapper else 1)
                         except subprocess.TimeoutExpired:
                             pass
-                    if child.returncode is None:
-                        os.killpg(child.pid, signal.SIGKILL)
+                    os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass  # The group exited between the timed wait and the kill.
             finally:
