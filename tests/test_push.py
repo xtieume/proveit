@@ -38,9 +38,10 @@ class Push(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(['git', *args], cwd=self.root, text=True).strip()
 
-    def push(self, ok, branch='demo', sha=None, remote='origin'):
+    def push(self, ok, branch='demo', sha=None, remote='origin', delivery=False):
         line = f"HEAD {sha or self.git('rev-parse', 'HEAD')} refs/heads/{branch} {'0'*40}\n"
-        p = subprocess.run([sys.executable, '-I', PUSH, remote], input=line, text=True,
+        flags = ['--delivery'] if delivery else []
+        p = subprocess.run([sys.executable, '-I', PUSH, *flags, '--', remote], input=line, text=True,
                            cwd=self.root, capture_output=True, env={**os.environ, "GIT_DIR": str(self.root / ".git")})
         self.assertEqual(p.returncode == 0, ok, p.stderr)
         return p
@@ -78,7 +79,7 @@ class Push(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/stable", self.git("rev-parse", "HEAD"))
         self.git("commit", "-qm", "change", "-m", "Feature: F-0001 r2")
         # The fixture is missing generated configuration. Do not run its tests.
-        rejected = self.push(False)
+        rejected = self.push(False, delivery=True)
         self.assertIn("harness drift or policy error", rejected.stderr)
         self.assertNotIn("once", rejected.stdout)
 

@@ -179,6 +179,22 @@ def prepare(profile, platform, modules, old):
     return profile, generated_test_gate
 
 
+def metadata_text(front, key):
+    """Read the plain, quoted and block text used in skill front matter."""
+    matches = list(re.finditer(rf"^{key}:[ \t]*(.*)$", front, re.M))
+    if len(matches) != 1:
+        return ""
+    match = matches[0]
+    raw = match[1].strip()
+    if raw.startswith(('"', "'")):
+        quoted = re.fullmatch(r"""("(?:(?:\\.)|[^"\\])*"|'(?:''|[^'])*')(?:[ \t]+#.*)?""", raw)
+        return quoted[1][1:-1].strip() if quoted else ""
+    raw = re.split(r"(?:^|[ \t]+)#", raw, maxsplit=1)[0].strip()
+    if re.fullmatch(r"[>|][-+1-9]{0,2}", raw):
+        return re.match(r"(?:\n[ \t]+[^\n]*)*", front[match.end():])[0].strip()
+    return "" if raw.lower() in ("null", "~") else raw
+
+
 def lint_instructions(root, profile, catalog, changes, local, visible_lines):
     """Check project entry files and effective skill sources before publishing."""
     settings = profile.get("skill_lint", DEFAULTS["skill_lint"])
@@ -210,21 +226,24 @@ def lint_instructions(root, profile, catalog, changes, local, visible_lines):
         raw = read(path)
         limit(name, raw, settings["max_lines"])
         front, sep, body = raw.partition("\n---\n")
-        fields = re.findall(r"^name:[ \t]*(.+)$", front, re.M)
-        description = re.findall(r"^description:[ \t]*(.*)$", front, re.M)
-        if (not sep or not front.startswith("---\n") or len(fields) != 1
-                or fields[0].strip(" \t'\"") != path.parent.name or len(description) != 1
-                or not description[0].strip(" \t'\"") or not body.strip()):
+        authored = re.sub(r"<!-- harness:begin -->.*?<!-- harness:end -->", "", body, flags=re.S)
+        authored = re.sub(r"<!--.*?-->", "", authored, flags=re.S)
+        if (not sep or not front.startswith("---\n") or metadata_text(front, "name") != path.parent.name
+                or not metadata_text(front, "description") or not authored.strip()):
             raise ValueError(f"{name}: expected matching name, description and skill body")
-        for line in visible_lines(body):
-            for match in re.finditer(r"(?<!!)\[[^]\n]+\]\((<[^>]+>|[^\s)]+)", line):
-                url = urlsplit(match[1].strip("<>"))
+        for line in visible_lines(body, include_definitions=True):
+            links = re.findall(r"!?\[[^]\n]*\]\((<[^>]+>|[^\s)]+)", line)
+            definition = re.match(r"^ {0,3}\[[^]]+\]:\s*(<[^>]+>|[^\s]+)", line)
+            if definition:
+                links.append(definition[1])
+            for link in links:
+                url = urlsplit(link.strip("<>"))
                 if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
                     continue
                 target = (path.parent / unquote(url.path)).resolve()
                 if not target.is_relative_to(root) or (
                         changes[target] is None if target in changes else not target.exists()):
-                    raise ValueError(f"{name}: broken local link {match[1]}")
+                    raise ValueError(f"{name}: broken local link {link}")
 
 
 def verify_checkout(name, checkout):

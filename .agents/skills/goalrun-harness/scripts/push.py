@@ -65,7 +65,7 @@ def requirements(profile, remote, new_remote):
     return checks
 
 
-def main(remote):
+def main(remote, *, delivery=False):
     profile = json.loads(Path(".harness/profile.json").read_bytes())
     updates = []
     for line in sys.stdin:
@@ -79,7 +79,7 @@ def main(remote):
             updates.append((sha, old))
     if not updates:
         return
-    for name, argv, cwd, timeout in delivery_sync(profile):
+    for name, argv, cwd, timeout in delivery_sync(profile) if delivery else ():
         print(f"pre-push: {name}", file=sys.stderr)
         if run_check(argv, cwd, timeout, stdin=subprocess.DEVNULL):
             raise ValueError("harness drift or policy error; resolve it before pushing")
@@ -101,6 +101,10 @@ def main(remote):
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1])
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("remote")
+        parser.add_argument("--delivery", action="store_true", help="apply delivery policy from the installed hook")
+        args = parser.parse_args()
+        main(args.remote, delivery=args.delivery)
     except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         sys.exit(f"push blocked: {exc}")

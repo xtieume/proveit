@@ -67,7 +67,7 @@ class FeatureRefs(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "test", "-m", "Feature: F-0001 r3\nFeature: F-0002 r3")
 
-    def invoke(self, ref, ok=False, provider="", review="Checked."):
+    def invoke(self, ref, ok=False, provider="", review="Checked.", target=""):
         body = "".join("## " + title + "\n" + (ref if title == "Feature and revision" else review if title == "Human review required" else "Checked.") +
                        "\n" for title in check.TITLES)
         file = self.root / "body"
@@ -82,7 +82,7 @@ class FeatureRefs(unittest.TestCase):
         elif provider in ("gitlab", "detached"):
             env.update(CI_MERGE_REQUEST_SOURCE_BRANCH_SHA=self.head, CI_COMMIT_SHA=self.git("rev-parse", "HEAD"),
                        CI_MERGE_REQUEST_DESCRIPTION=body, CI_MERGE_REQUEST_DIFF_BASE_SHA=self.base,
-                       CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED="false")
+                       CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED="false", PROVEIT_TARGET_SHA=target)
             if provider == "detached":
                 env.update(CI_MERGE_REQUEST_SOURCE_BRANCH_SHA="", CI_COMMIT_SHA=self.head)
             args = []
@@ -135,6 +135,16 @@ class FeatureRefs(unittest.TestCase):
             self.invoke(refs, False, provider)
             self.invoke(refs, False, provider, "Checked.\n<!-- " + evidence + " -->")
             self.invoke(refs, True, provider, evidence)
+
+    def test_gitlab_current_target_policy_after_divergence(self):
+        self.git("checkout", "-q", self.base)
+        (self.root / ".harness/profile.json").write_text(json.dumps({"guard": {"protected_files": ["1/**"]}}))
+        self.commit()
+        target = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", self.head)
+        refs = "F-0001 r3\nF-0002 r3"
+        self.invoke(refs, False, "gitlab", target=target)
+        self.invoke(refs, True, "gitlab", "Protected changes review: https://git.example.org/p/reviews/7", target)
 
     def test_bad_refs(self):
         self.git("checkout", "-q", self.head)

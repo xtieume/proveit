@@ -19,7 +19,7 @@ Read .harness/workflow.md, applicable project rules and the current request. For
 7. Include the same IDs under Feature and revision.
 8. For changes matching guard.protected_files on either side, link the current review
    evidence in Human review required with `Protected changes review: https://…`.
-   Follow any separate approval rules. Validate with python3 .harness/tools/description.py BODY.md --base BASE_SHA using the merge base.
+   Follow any separate approval rules. Validate with python3 .harness/tools/description.py BODY.md --base BASE_SHA using the current target branch SHA.
 9. Push through the hook.
 10. Check for an existing request before opening one.
 11. Use GitHub gh pr create or GitLab glab mr create for new requests and the provider edit command for existing requests.

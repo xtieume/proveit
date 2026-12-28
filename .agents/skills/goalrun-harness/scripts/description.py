@@ -17,7 +17,7 @@ TITLES = (
 )
 
 
-def visible_lines(body):
+def visible_lines(body, *, include_definitions=False):
     fence = None
     for line in re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S).splitlines():
         if fence:
@@ -29,7 +29,7 @@ def visible_lines(body):
             fence = marker[1]
             continue
         # Markdown link definitions have no visible text.
-        if re.match(r"^ {0,3}\[[^]]+\]:", line):
+        if not include_definitions and re.match(r"^ {0,3}\[[^]]+\]:", line):
             continue
         yield line
 
@@ -147,7 +147,7 @@ def verify_protected_changes(body, changed, base, head):
     raise ValueError(f"Protected changes require a review evidence link: {protected!r}")
 
 
-def verify_features(body, base, head="HEAD"):
+def verify_features(body, base, head="HEAD", target=None):
     refs = references(body)
     trailers = subprocess.check_output(
         ["git", "show", "-s", "--format=%(trailers:key=Feature,valueonly)", head, "--"],
@@ -165,7 +165,9 @@ def verify_features(body, base, head="HEAD"):
     extra = [name for name in changed if not any(covers(name, p) for p in paths)]
     if extra:
         raise ValueError(f"Changed files outside declared features: {extra!r}")
-    verify_protected_changes(body, changed, base, head)
+    if target is not None and not re.fullmatch(r"[0-9a-fA-F]{40,64}", target):
+        raise ValueError("expected target commit SHA")
+    verify_protected_changes(body, changed, target or base, head)
 
 
 if __name__ == "__main__":
@@ -174,6 +176,7 @@ if __name__ == "__main__":
     parser.add_argument("--base", help="base commit SHA for local file coverage checks")
     args = parser.parse_args()
     base = args.base
+    target = None
     head = "HEAD"
     if args.file:
         body = args.file.read_text(encoding="utf8")
@@ -187,13 +190,16 @@ if __name__ == "__main__":
             parser.error("GitLab truncated the description. Shorten it and rerun.")
         body = os.getenv("CI_MERGE_REQUEST_DESCRIPTION")
         base = os.getenv("CI_MERGE_REQUEST_DIFF_BASE_SHA", "")
+        target = os.getenv("CI_MERGE_REQUEST_TARGET_BRANCH_SHA") or os.getenv("PROVEIT_TARGET_SHA") or None
+        if os.getenv("CI_MERGE_REQUEST_TARGET_BRANCH_NAME") and not target:
+            parser.error("fetch the GitLab target branch and supply PROVEIT_TARGET_SHA")
         head = os.getenv("CI_MERGE_REQUEST_SOURCE_BRANCH_SHA") or os.getenv("CI_COMMIT_SHA", "")
     if not args.file and not re.fullmatch(r"[0-9a-fA-F]{40,64}", head):
         parser.error("expected source commit SHA")
     problems = errors(body or "")
     if not problems:
         try:
-            verify_features(body, base, head)
+            verify_features(body, base, head, target)
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
             problems.append(str(exc))
     for issue in problems:

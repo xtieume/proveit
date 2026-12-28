@@ -597,6 +597,10 @@ def project_lock(root):
             os.close(fd)
 
 
+# Only an exact match can replace the previous stock hook.
+LEGACY_PUSH_HOOK = b'#!/bin/sh\nset -eu\ncd "$(git rev-parse --show-toplevel)"\npython3 -I .harness/tools/harness.py sync --check --root .\nexec python3 -I .harness/tools/push.py "$1"\n'
+
+
 def setup_summary(root):
     """Install only our own pre-push hook, never activate unrelated hooks."""
     index = json.loads((root / ".harness/index.json").read_bytes())
@@ -618,8 +622,8 @@ def setup_summary(root):
         elif target.exists():
             if (".githooks/pre-push" in index["managed"] and target.is_file()
                     and os.access(target, os.X_OK) and target.stat().st_nlink == 1
-                    and b"\r\n" in target.read_bytes()
-                    and target.read_bytes().replace(b"\r\n", b"\n") == source.read_bytes()):
+                    and target.read_bytes() != source.read_bytes()
+                    and target.read_bytes().replace(b"\r\n", b"\n") in (source.read_bytes(), LEGACY_PUSH_HOOK)):
                 publish(target, source.read_bytes())
             if not target.is_file() or target.read_bytes() != source.read_bytes() or not os.access(target, os.X_OK):
                 pending.append("review active pre-push hook")

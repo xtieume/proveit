@@ -64,8 +64,30 @@ class HarnessTest(unittest.TestCase):
         skill.write_bytes(skill.read_text().replace("wrong", "custom").replace("\n", "\r\n").encode())
         self.assertIn("broken local link", self.cli("sync", code=2))
         self.put(".agents/skills/custom/guide.md", "Local guide.\n")
+        self.put(".agents/skills/custom/SKILL.md",
+                 "---\nname: custom # Valid comment\ndescription: >\n---\nGuide.\n")
+        self.assertIn("expected matching name", self.cli("sync", code=2))
+        self.put(".agents/skills/custom/SKILL.md",
+                 "---\nname: custom # Valid comment\ndescription: Valid.\n---\n[Guide][guide]\n\n[guide]: missing.md\n")
+        self.assertIn("broken local link", self.cli("sync", code=2))
+        skill.write_text(skill.read_text().replace("missing.md", "guide.md"))
         self.cli("sync")
         self.cli("sync", "--check")
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX hook execution")
+    def test_upgrade_stock_delivery_hook(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup")
+        source = self.root / ".githooks/pre-push"
+        hook = self.root / ".git/hooks/pre-push"
+        old = source.read_bytes().replace(
+            b'exec python3 -I .harness/tools/push.py --delivery -- "$1"',
+            b'python3 -I .harness/tools/harness.py sync --check --root .\n'
+            b'exec python3 -I .harness/tools/push.py "$1"')
+        self.assertNotEqual(source.read_bytes(), old)
+        hook.write_bytes(old)
+        self.cli("setup")
+        self.assertEqual(source.read_bytes(), hook.read_bytes())
 
     def test_crlf_checkout(self):
         self.put("package.json", '{}\n')
@@ -103,8 +125,6 @@ class HarnessTest(unittest.TestCase):
         profile = self.root / ".harness/profile.json"
         data = json.loads(profile.read_bytes())
         data["gates"]["pre-push"] = []
-        # Isolate tag validation and timeout behavior from the sync gate.
-        data["automation"]["sync_before_delivery"] = False
         profile.write_text(json.dumps(data))
         git("add", ".")
         git("commit", "-qm", "base")

@@ -16,4 +16,11 @@ change-description:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
     - git --version
-    - python3 -I .harness/tools/description.py
+    - |
+      if [ -z "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-}" ]; then
+        git check-ref-format "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        git fetch --no-tags origin "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        PROVEIT_TARGET_SHA=$(git rev-parse FETCH_HEAD)
+        export PROVEIT_TARGET_SHA
+      fi
+      python3 -I .harness/tools/description.py
