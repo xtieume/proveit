@@ -20,7 +20,7 @@ Buộc agent lập trình chứng minh kết quả bằng test thật.
 
 ## Tính năng
 
-- **Phát hiện test hời hợt.** Goalrun cố ý gây lỗi trong một bản sao tạm rồi chạy lại xem test có bắt được lỗi không.
+- **Phát hiện test hời hợt.** Goalrun cố ý gây lỗi ngay trong tệp đang làm, chạy lại xem test có bắt được không, rồi khôi phục tệp.
 - **Nối test với yêu cầu.** Gắn mã cho từng yêu cầu để biết test nào kiểm tra yêu cầu đó.
 - **Dùng lệnh sẵn có.** Goalrun Harness nối các lệnh test, build và lint của dự án rồi kiểm tra thiết lập.
 - **Tạo test case từ đặc tả và thiết kế.** Sinh test case từ đặc tả hoặc thiết kế Figma đã duyệt.

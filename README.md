@@ -20,7 +20,7 @@ Make your coding agent prove its work with real tests.
 
 ## Features
 
-- **Find hollow tests.** Goalrun plants a deliberate defect in a temporary copy and checks whether your test catches it.
+- **Find hollow tests.** Goalrun plants a deliberate defect in your working files, checks whether your test catches it, then restores the files.
 - **Trace tests to requirements.** Give each requirement an ID so you can see which test covers it.
 - **Use your existing commands.** Goalrun Harness connects the project’s real test, build, and lint commands and checks the setup.
 - **Turn specs and designs into tests.** Generate test cases from a spec or an approved Figma design.
