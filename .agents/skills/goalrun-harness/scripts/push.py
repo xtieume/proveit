@@ -9,7 +9,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gates import delivery_sync, plan, run_check, strings
+from gates import delivery_sync, plan, profile_path_for, run_check, strings
 from description import covers
 
 
@@ -66,7 +66,9 @@ def requirements(profile, remote, new_remote):
 
 
 def main(remote, *, delivery=False):
-    profile = json.loads(Path(".harness/profile.json").read_bytes())
+    path = profile_path_for(Path.cwd())
+    coexist = path.parent.name == "proveit"
+    profile = json.loads(path.read_bytes())
     updates = []
     for line in sys.stdin:
         _, sha, ref, old = line.split()
@@ -84,7 +86,8 @@ def main(remote, *, delivery=False):
         if run_check(argv, cwd, timeout, stdin=subprocess.DEVNULL):
             raise ValueError("harness drift or policy error; resolve it before pushing")
     ids = strings(profile["gates"].get("pre-push", []), "pre-push")
-    ids = ids + requirements(profile, remote, all(not old.strip("0") for _, old in updates))
+    if not coexist:
+        ids = ids + requirements(profile, remote, all(not old.strip("0") for _, old in updates))
     if ids or profile.get("evidence", {}).get("ui", {}).get("argv"):
         profile["gates"]["push-selection"] = list(dict.fromkeys(ids))
         args = argparse.Namespace(stage="push-selection", changed=None, extra=[])

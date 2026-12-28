@@ -9,6 +9,8 @@ import sys
 import tempfile
 import runpy
 
+profile_path_for = runpy.run_path(str(Path(__file__).with_name("gates.py")))["profile_path_for"]
+
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
@@ -39,7 +41,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    ui = json.loads(Path(".harness/profile.json").read_bytes())["evidence"]["ui"]
+    ui = json.loads(profile_path_for(Path.cwd()).read_bytes())["evidence"]["ui"]
     names = ui["screens"]
     if not names or len(set(names)) != len(names) or not ui["argv"] or ui["timeout"] <= 0:
         raise ValueError("configure distinct screens, producer argv and positive timeout")

@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import runpy
 
+profile_path_for = runpy.run_path(str(Path(__file__).with_name("gates.py")))["profile_path_for"]
+
 
 def sources(root, kind, pattern):
     entries = {}
@@ -79,7 +81,7 @@ def catalog(root, changes, local, digest, old, mapping):
              "Fixes return to verification and review. Release requires separate authorization. "
              "Run maintenance whenever project inputs change.", "",
              f"Provider: {mapping['platform']}. See [profile](profile.json).", "", "## Modules", ""]
-    profile_path = local(root, ".harness/profile.json")
+    profile_path = profile_path_for(root)
     profile = json.loads(changes[profile_path] if profile_path in changes else profile_path.read_bytes())
     for module in mapping["modules"]:
         lines.append(f"- {module['language']} in `{module['cwd']}` via `{module['manifest']}`")
@@ -187,5 +189,46 @@ def catalog(root, changes, local, digest, old, mapping):
         if guide.exists() and digest(guide.read_bytes()) != old.get("workflow_sha256"):
             raise ValueError("preserve and reconcile manual workflow.md edits")
         changes[guide] = raw
+    result["workflow_sha256"] = digest(raw)
+    return result
+
+
+def coexist_catalog(root, folder, changes, local, digest, old, followups):
+    """Inventory native roles and document gaps entirely inside Proveit's directory."""
+    roles = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))["TEMPLATES"]
+    lines = [
+        "# Proveit alongside the project harness", "",
+        ("Follow the [native profile](../profile.json) for project policy."
+         if local(root, ".harness/profile.json").is_file()
+         else "Follow the project's own rules and skills for project policy."),
+        "Configure verification commands in [Proveit's profile](profile.json).", "",
+        f"Preview the test gate with `./{folder}/harness gate test --plan`.",
+        f"Run `./{folder}/harness gate test` and record a deliberate failure and a pass.",
+        f"Check readiness with `./{folder}/harness status`.", "",
+    ]
+    result = {}
+    for kind, pattern in (("rules", "*.md"), ("skills", "*/SKILL.md")):
+        entries = sources(root, kind, pattern)
+        result[kind] = {}
+        lines.extend([f"## Project {kind}", ""])
+        for key, (path, raw) in entries.items():
+            rel = path.relative_to(root).as_posix()
+            result[kind][key] = {"path": rel, "sha256": digest(raw)}
+            lines.append(f"- [{key}](../../{rel})")
+        gaps = sorted(role for role, template in roles.items()
+                      if template.startswith(kind + "/") and role not in entries)
+        if gaps:
+            lines.extend(["", "Roles to map to existing sources if applicable", ""])
+            lines.extend(f"- {role}" for role in gaps)
+        lines.append("")
+    lines.extend(["## Agent follow-up", ""])
+    lines.extend(f"- {task}" for task in followups)
+    path = local(root, f"{folder}/workflow.md")
+    raw = ("\n".join(lines) + "\n").encode()
+    current = digest(path.read_bytes()) if path.exists() else None
+    if current != digest(raw):
+        if current is not None and current != old.get("workflow_sha256"):
+            raise ValueError(f"preserve and reconcile manual edits: {path}")
+        changes[path] = raw
     result["workflow_sha256"] = digest(raw)
     return result

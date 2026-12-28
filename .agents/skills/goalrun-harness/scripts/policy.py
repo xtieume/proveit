@@ -1,10 +1,13 @@
 """Defaults and structural checks for opt-in project profiles."""
 from copy import deepcopy
 import json
+import runpy
 import re
 import hashlib
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+profile_path_for = runpy.run_path(str(Path(__file__).with_name("gates.py")))["profile_path_for"]
 
 DEFAULTS = {
     "packages": {
@@ -251,7 +254,7 @@ def lint_instructions(root, profile, catalog, changes, local, visible_lines):
 def verify_checkout(name, checkout):
     """Check a local dependency without executing its code or fetching a remote."""
     import subprocess
-    pin = json.loads(Path(".harness/profile.json").read_bytes())["packages"][name]
+    pin = json.loads(profile_path_for(Path.cwd()).read_bytes())["packages"][name]
     root = Path(checkout).resolve(strict=True)
 
     def git(*args):
@@ -270,7 +273,7 @@ def verify_checkout(name, checkout):
 
 
 def check_engine(filename):
-    pin = json.loads(Path(".harness/profile.json").read_bytes())["packages"]["goalrun"]
+    pin = json.loads(profile_path_for(Path.cwd()).read_bytes())["packages"]["goalrun"]
     engine = Path(filename).resolve(strict=True)
     digest = hashlib.sha256()
     for script in sorted(engine.parent.glob("*.py")):

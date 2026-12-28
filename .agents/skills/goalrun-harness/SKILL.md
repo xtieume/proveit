@@ -15,6 +15,13 @@ Do not ask the user to prepare a profile, bindings, commands or templates.
 Resolve the installed skill directory from this SKILL.md. Work in the
 requested project and never install from the target project's own scripts.
 
+Check for a native `.harness/profile.json` before preparing bindings. If it
+belongs to another harness, follow
+[A project that already has its own harness](#a-project-that-already-has-its-own-harness)
+instead of the default setup below. If `scripts/harness` is a directory in
+a regular Proveit project, use the printed `./.harness/harness` launcher
+where these instructions say `./scripts/harness`.
+
 1. Inspect existing instructions, task scripts, manifests, remotes, CI,
    tests and hooks. Read instruction bodies and infer equivalent roles.
    BEFORE invoking setup, init, feature or sync, enumerate all existing rule
@@ -215,25 +222,37 @@ for example `{"rules": {"03-testing": "03-project-testing"}, "skills": {"review-
 
 ### A project that already has its own harness
 
-When the project already ships a working harness (its own `.harness/profile.json`
-of a different shape, its own `scripts/harness` or other launcher, its own
-rules and lifecycle skills), that existing setup is the authority — add only
-what is genuinely missing, never a parallel copy:
+Coexistence activates when `.harness/profile.json` has none of Proveit's marks
+(`discovery`, `packages`, a `checks` object, an earlier Proveit index) and its
+`gates` or `checks` use a shape Proveit cannot read, such as a list of gate
+objects. Invalid Proveit profiles still raise errors.
 
-- **Its launcher is not ours.** A project's `scripts/harness` may not accept
-  `lint`, `gate test` or `verify`; before any generated rule, skill or CI text
-  tells a reader to run a command, run that exact command yourself and confirm
-  it works (not `invalid choice`). Reference the project's real commands, and
-  wire its real checks into the gates (above) rather than gating only this
-  skill's own self-test.
-- **Keep their rules and skills canonical.** Bind each role to the existing file
-  through `.harness/bindings.json` instead of generating a default beside it.
-  Do not inject a second workflow into a skill that already documents its own,
-  and do not add a rule whose leading number collides with an existing one
-  (`01-architecture` next to `01-hal`). Renumber or bind.
-- **Do not guess the language.** The generated managed block states the
-  languages; set them from what the project actually is, not from whichever
-  manifest discovery happened to find first.
+It also activates on a first setup when the project has no `.harness/profile.json`
+and already keeps 20 or more rules and skills under `.claude` and `.agents`, so
+setup does not edit each of them. To integrate with those files instead, create
+`.harness/profile.json` with `{"schema": 1, "discovery": "auto", "checks": {}}`
+before setup.
+
+1. Run the trusted installed command
+   `python3 -I "$HARNESS" setup --root .`. Proveit creates its profile,
+   tools, launcher and workflow guide under `.harness/proveit/`.
+   The guide links to project instruction sources and lists roles to map.
+   Keep the native profile, specs, rules, skills, CI, hooks, and issue and
+   PR templates as the project owns them. Use its feature-authoring
+   procedure because Proveit's `feature` command is disabled here.
+2. In `.harness/proveit/profile.json` add named `checks` with `cwd`,
+   `argv` and `timeout`, and list the real test checks under `gates.test`.
+   Use `./.harness/proveit/harness sync` to refresh the guide and index.
+   Run `./.harness/proveit/harness gate test --plan`, then
+   `./.harness/proveit/harness gate test` for a pass, a deliberate
+   assertion failure in a disposable copy, and a pass after restoring.
+3. Run `./.harness/proveit/harness status` and
+   `./.harness/proveit/harness sync --check`. The same readiness checks
+   apply, including real pass/fail evidence and CI test coverage. The
+   profile and local run ledger live inside the Proveit directory.
+   Report the printed agent follow-ups for the user to decide. CI,
+   pre-push, and change description integration are opt-in and use
+   the project's own conventions.
 
 ## Confirm setup is actually complete
 
