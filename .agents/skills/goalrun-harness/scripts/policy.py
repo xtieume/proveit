@@ -235,7 +235,7 @@ def lint_instructions(root, profile, catalog, changes, local, visible_lines):
             raise ValueError(f"{name}: expected matching name, description and skill body")
         visible = "\n".join(visible_lines(body, include_definitions=True))
         links = re.findall(r"!?\[[^]\n]*\]\((<[^>\n]+>|[^\s)]+)", visible)
-        links.extend(re.findall(r"^ {0,3}\[[^]\n]+\]:[ \t]*(?:\n[ \t]+)?(<[^>\n]+>|[^\s]+)",
+        links.extend(re.findall(r"^ {0,3}\[[^]\n]+\]:[ \t]*(?:\n[ \t]*)?(<[^>\n]+>|[^\s]+)",
                                 visible, re.M))
         for link in links:
             url = urlsplit(link.strip("<>"))
