@@ -171,6 +171,15 @@ checks with cwd, argv and timeout. Review candidate commands before execution.
 For custom launchers, connect lint and verification without replacing existing
 gates. Reconcile existing provider templates with the 15 required headings.
 
+Discovery skips hidden directories and directories named node_modules, dist,
+build, vendor, venv, bin, obj, __pycache__, target, cache or coverage. Add
+project-relative file or folder globs with `"discovery_ignore": ["demo/",
+"**/generated/**", "apps/*/package.json"]`. Use slash separators. Matching
+is case-sensitive. A single star stays within one segment and a double-star
+segment matches zero or more levels. Matching folders are pruned before
+descent. These exclusions only affect discovery. Explicit checks, files read
+by test commands and changed-file coverage still follow project policy.
+
 ## Apply the project policy
 
 Read the actual rule and skill bodies, hooks, CI and release jobs first.

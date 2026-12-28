@@ -1,6 +1,8 @@
 """Prepare a project command map. Discovery never executes project code."""
 import argparse
 from contextlib import contextmanager
+from fnmatch import fnmatchcase
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -39,7 +41,8 @@ risk: low
 
 ## Out of scope
 """
-SKIP = {"node_modules", "dist", "build", "vendor", "venv", "bin", "obj", "__pycache__", "target"}
+SKIP = {"node_modules", "dist", "build", "vendor", "venv", "bin", "obj", "__pycache__", "target",
+        "cache", "coverage"}
 LOCKS = {"package-lock.json": "npm", "yarn.lock": "yarn", "pnpm-lock.yaml": "pnpm",
          "bun.lock": "bun", "bun.lockb": "bun"}
 FILES = {"go.mod", "go.sum", "pyproject.toml", "requirements.txt", "uv.lock", "poetry.lock",
@@ -70,12 +73,38 @@ def local(root, name):
     return cursor
 
 
-def node_tools(folder, root, package):
+def discovery_filter(root, patterns):
+    """Additional project-relative globs. A ** segment matches zero or more levels."""
+    if not isinstance(patterns, list):
+        raise ValueError("discovery_ignore must be a list of project-relative globs")
+    rules = []
+    for pattern in patterns:
+        if (not isinstance(pattern, str) or not pattern.strip() or "\\" in pattern
+                or re.match(r"^[A-Za-z]:", pattern) or "\0" in pattern
+                or any(part in ("", ".", "..") for part in pattern.rstrip("/").split("/"))):
+            raise ValueError(f"invalid discovery_ignore glob: {pattern!r}")
+        rules.append(tuple(pattern.rstrip("/").split("/")))
+
+    @lru_cache(maxsize=4096)
+    def matches(parts, rule):
+        if not rule:
+            return not parts
+        if rule[0] == "**":
+            return matches(parts, rule[1:]) or bool(parts) and matches(parts[1:], rule)
+        return bool(parts) and fnmatchcase(parts[0], rule[0]) and matches(parts[1:], rule[1:])
+
+    def ignored(path):
+        return any(matches(path.relative_to(root).parts, rule) for rule in rules)
+
+    return ignored
+
+
+def node_tools(folder, root, package, ignored):
     current = folder
     while True:
-        managers = {value for key, value in LOCKS.items() if (current / key).is_file()}
+        managers = {value for key, value in LOCKS.items() if not ignored(current / key) and (current / key).is_file()}
         manifest = current / "package.json"
-        if manifest.is_file() and not manifest.is_symlink():
+        if not ignored(manifest) and manifest.is_file() and not manifest.is_symlink():
             declared = json.loads(manifest.read_bytes()).get("packageManager", "").split("@")[0]
             if declared:
                 managers.add(declared)
@@ -104,6 +133,7 @@ def fail_walk(error):
 
 def discover(root, profile_bytes=None):
     inputs, runners, modules = {}, [], []
+    profile = {}
     source = local(root, ".harness/profile.json")
     if profile_bytes is not None or source.is_file():
         raw = profile_bytes if profile_bytes is not None else source.read_bytes()
@@ -117,10 +147,12 @@ def discover(root, profile_bytes=None):
                 state = "candidate" if folder.is_dir() else "missing-directory"
                 runners.append({"ref": group + "." + key, "cwd": folder.relative_to(root).as_posix(),
                                 "status": state})
+    ignored = discovery_filter(root, profile.get("discovery_ignore", []))
     for base, dirs, names in os.walk(root, onerror=fail_walk):
         folder = Path(base)
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIP
-                         and not (folder / d).is_symlink())
+                         and not ignored(folder / d) and not (folder / d).is_symlink())
+        names = [n for n in names if not ignored(folder / n)]
         cwd = folder.relative_to(root).as_posix()
         refs = [item["ref"] for item in runners if item["cwd"] == cwd]
         if "manifest.json" in names and "package.json" not in names:
@@ -131,9 +163,12 @@ def discover(root, profile_bytes=None):
                 manifest = None
             if isinstance(manifest, dict) and manifest.get("manifest_version") in (2, 3):
                 inputs[extension.relative_to(root).as_posix()] = digest(extension.read_bytes())
-                tests = sorted(path.relative_to(folder).as_posix() for path in
-                               local(root, folder.relative_to(root) / "tests").glob("*.test.*")
-                               if path.suffix in (".js", ".cjs", ".mjs") and not path.is_symlink())
+                tests = []
+                if not ignored(folder / "tests"):
+                    test_dir = local(root, folder.relative_to(root) / "tests")
+                    tests = sorted(path.relative_to(folder).as_posix() for path in test_dir.glob("*.test.*")
+                                   if path.suffix in (".js", ".cjs", ".mjs")
+                                   and not ignored(path) and not path.is_symlink())
                 modules.append({"cwd": cwd, "language": "javascript", "manifest": "manifest.json",
                                 "profile_refs": refs, "fallback_argv": [["node", "--test", *tests]] if tests else [],
                                 "status": "candidate" if tests else "missing-runner"})
@@ -149,7 +184,7 @@ def discover(root, profile_bytes=None):
             if name == "package.json":
                 package = json.loads(raw)
                 lang = "typescript" if "typescript" in (package.get("devDependencies") or {}) else "javascript"
-                commands, status = node_tools(folder, root, package)
+                commands, status = node_tools(folder, root, package, ignored)
             elif name == "go.mod":
                 lang, commands = "go", [["go", "test", "-count=1", "./..."]]
             elif name == "pubspec.yaml":
