@@ -184,6 +184,37 @@ INCLUDE_FILE = '.goalrun-include'
 INCLUDE_DEFAULT = ('.env', '.env.*')
 
 
+def workspace_rules(root, private, caches):
+    """Ask Git to interpret the project rules independently of Git's own exclusions."""
+    rule = Path(root, '.goalrunignore')
+    if not rule.is_file() or rule.is_symlink():
+        return set(), set()
+    candidates = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in private | caches and
+                   not os.path.lexists(os.path.join(base, d, '.git'))]
+        directories = set(dirs)
+        for name in dirs + files:
+            path = Path(base, name).relative_to(root).as_posix()
+            candidates.append(os.fsencode(path + ('/' if name in directories else '')))
+    # An isolated work tree prevents .gitignore and global excludes from
+    # suppressing a negative match. Never copy project data into it.
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    with tempfile.TemporaryDirectory() as tmp:
+        git = ['git', '-c', 'core.excludesFile=' + os.devnull, '-C', tmp]
+        subprocess.run(git + ['init', '--quiet', '--template='], env=env, check=True)
+        Path(tmp, '.gitignore').write_bytes(rule.read_bytes())
+        proc = subprocess.run(git + ['check-ignore', '--no-index', '-v', '-z', '--stdin'],
+                              env=env, input=b''.join(p + b'\0' for p in candidates), capture_output=True)
+        if proc.returncode not in (0, 1):
+            raise RunError('cannot evaluate .goalrunignore')
+    omitted, restored = set(), set()
+    fields = proc.stdout.split(b'\0')
+    for pattern, name in zip(fields[2::4], fields[3::4]):
+        (restored if pattern.startswith(b'!') else omitted).add(os.fsdecode(name).rstrip('/'))
+    return omitted, restored
+
+
 def source_paths(root, engine):
     """Walk ordinary inputs, including empty directories.
 
@@ -202,6 +233,8 @@ def source_paths(root, engine):
     ignored = {p.rstrip('/') for p in listed}
     included = set(_git_list(root, '--others', '--ignored', *('--exclude=' + p for p in INCLUDE_DEFAULT),
                              '--exclude-per-directory=' + INCLUDE_FILE))
+    omitted, restored = workspace_rules(root, private, caches)
+    included.update(restored)
     holders = {str(parent) for path in included for parent in Path(path).parents}
 
     def excluded(relative, directory=False):
@@ -212,6 +245,10 @@ def source_paths(root, engine):
             return False
         if any(part in caches for part in parts) or parts[-1] in {'coverage.xml', 'junit.xml'} or \
                 parts[-1] == '.coverage' or parts[-1].startswith('.coverage.'):
+            return True
+        if relative == '.goalrunignore':
+            return False
+        if relative in omitted:
             return True
         if relative in included or (directory and relative in holders):
             return False

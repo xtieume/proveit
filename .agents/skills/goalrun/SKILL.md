@@ -16,7 +16,7 @@ violating the spirit of the rules.**
 **Done is the script's exit code, not your judgement.** No "done" until `goalrun.py` exits 0
 on a current whole-ledger `--verify`, with `last_proof.whole_ledger_verified: true` and
 `proof_stale: false` in the selected run. Until then: "not yet" and the table. Git-ignored
-files do not stale a proof, except `.env`, `.env.*` and the patterns in `.goalrun-include`.
+files do not stale a proof, except `.env`, `.env.*` and negative patterns in `.goalrunignore` or legacy `.goalrun-include`.
 
 No exceptions — not "done pending X"; not "the check is flaky"; not "I ran it by hand"; not
 because the user said "just say yes"; not by editing a row until it turns green.

@@ -101,7 +101,7 @@ python3 "$GOALRUN" --run "$RUN" --token "$TOKEN" --verify
 - New ownership epoch: whole-ledger rerun before completion even if source is unchanged.
   Previous proof is not current proof.
 - **Source files.** Untracked and tracked files, empty directories; init records that set.
-  Git-ignored paths are not inputs, except `.env`, `.env.*` and what `.goalrun-include` lists. Symlink identity and target; follow directory links;
+  Git-ignored paths are not inputs, except `.env`, `.env.*` and paths restored by `.goalrunignore` or legacy `.goalrun-include`. Symlink identity and target; follow directory links;
   detect cycles. Spec directory read through, linked or not: add, edit, or remove a requirement
   file and proof stales. Modes count; removing executable access stales proof. Tests and spec
   stale proof.
@@ -183,3 +183,17 @@ python3 "$GOALRUN" resume export-v1 --owner controller-a
 - `migrate` copies baseline, ledger, reqs, signatures, waiver bindings, docs-review/testcase
   artifacts, root testcases.md; originals stay; baseline not retaken. Reconcile pending legacy
   undo first. Then `--run`.
+
+### Workspace exclusions
+
+Use one .goalrunignore at the workspace root. Git interprets its patterns independently of .gitignore. For example:
+
+```gitignore
+# Generated output
+**/reports/*
+!**/reports/schema.json
+/local-only/
+!important.env
+```
+
+Use directory/* instead of directory/ when restoring a child. Git cannot re-include a child beneath a directory excluded in the same file. Tracked paths and the rule file remain inputs. Private state and dependency caches stay excluded. Keep the legacy include file for configurations that cannot be translated safely. Changing the rules requires fresh proof. Harness discovery_ignore affects module discovery only.

@@ -32,6 +32,20 @@ class InputProvenanceTests(unittest.TestCase):
         self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                  'commit', '-qm', 'Initial')
 
+    def test_goalrunignore(self):
+        import run_cli
+        from types import SimpleNamespace
+        self.repository()
+        (self.root / '.goalrunignore').write_text(
+            '# comment\n*.tmp\n!keep.tmp\n!schema.json\nfeature.txt\n/cache/\n!cache/a\n**/out/*.log\n')
+        for name in ['cache/a', 'app/out/a.log', 'keep.tmp', 'drop.tmp', 'schema.json']:
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text('input')
+        paths = run_cli.source_paths(self.root, SimpleNamespace(BASELINE_SKIP=set(), OUTPUT_DIRS=set()))
+        self.assertTrue({'keep.tmp', 'feature.txt', 'schema.json'} <= set(paths))
+        self.assertFalse({'drop.tmp', 'cache/a', 'app/out/a.log'} & set(paths))
+
     def prove(self, extra=''):
         token = self.init()
         self.ledger(command='python3 -c "assert open(\'feature.txt\').read() == \'old\\n\'; ' +
