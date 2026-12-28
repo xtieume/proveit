@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -636,16 +637,88 @@ def setup_summary(root):
     else:
         pending.append("no Git checkout; rerun setup after git init")
     print(f"{index['platform']}: {len(index['rules'])} rules, {len(index['skills'])} skills")
-    if not index["modules"]:
-        pending.append("no detected module; inspect project tests")
     for task in pending:
         print("agent follow-up:", task)
+    blockers, waived = completion_report(root)
+    for note in waived:
+        print("waived:", note)
+    for note in blockers:
+        print("not complete:", note)
+    if blockers or pending:
+        print("setup only scaffolded the harness; it is NOT complete. Read the project, "
+              "write its real commands and rules, then run `status` until it is clean.")
+    else:
+        print("scaffolding and mechanical checks pass; confirm the commands ran for real before reporting done.")
     return 0
+
+
+def resolvable(root, check):
+    """A declared check can run only if its directory and program resolve."""
+    cwd = (root / check.get("cwd", ".")).resolve()
+    argv = check.get("argv") or []
+    if not cwd.is_dir() or not argv:
+        return False
+    program = argv[0]
+    if Path(program).is_absolute():
+        return Path(program).exists()
+    if "/" in program or program in (".", ".."):
+        return (cwd / program).exists()
+    return shutil.which(program) is not None
+
+
+def completion_report(root):
+    """Mechanical readiness audit. Each blocker is waivable with a stated reason."""
+    index = json.loads((root / ".harness/index.json").read_bytes())
+    profile = json.loads((root / ".harness/profile.json").read_bytes())
+    waivers = profile.get("completion", {})
+    if not isinstance(waivers, dict) or any(not isinstance(v, str) or not v.strip()
+                                            for v in waivers.values()):
+        raise ValueError("profile.completion must map item names to non-empty reasons")
+    checks = profile.get("checks", {}) if isinstance(profile.get("checks"), dict) else {}
+    gates = profile.get("gates", {}) if isinstance(profile.get("gates"), dict) else {}
+    verified = profile.get("verified", [])
+    if not isinstance(verified, list) or any(not isinstance(v, str) for v in verified):
+        raise ValueError("profile.verified must be a list of gate names you ran for real")
+    blockers, waived = [], []
+
+    def item(key, failed, message):
+        if not failed:
+            return
+        (waived.append(f"{key}: {waivers[key]} [{message}]") if key in waivers
+         else blockers.append(f"{key}: {message}"))
+
+    item("no_tests", not gates.get("test"),
+         "no check in the test gate; wire a test command traced to the project or record a reason")
+    broken = sorted(name for stage in gates.values() if isinstance(stage, list)
+                    for name in stage if name in checks and not resolvable(root, checks[name]))
+    item("untested", bool(broken), "gated checks cannot run as declared: " + ", ".join(broken))
+    # A runnable command is not a run. The script cannot see whether a gate
+    # actually exercised anything, so require the agent to attest it ran the
+    # test gate for real (a real pass and a deliberate failure) by listing it
+    # in profile.verified, or to record why not.
+    item("no_test_run", bool(gates.get("test")) and not broken and "test" not in verified,
+         'the test gate is not recorded as run; run it for real (observe a real pass and a '
+         'deliberate failure), then add "test" to profile.verified, or record a reason')
+    overview = index.get("workflow", {}).get("rules", {}).get("00-project-overview")
+    overview_path = index.get("rules", {}).get(overview, {}).get("path") if overview else None
+    item("generic_overview", bool(overview_path) and overview_path in index.get("scaffolds", {}),
+         "00-project-overview is still the shipped frame; rewrite it for this project")
+    if gates.get("test"):
+        ci_files = []
+        workflows = root / ".github/workflows"
+        if workflows.is_dir():
+            ci_files += [p for pat in ("*.yml", "*.yaml") for p in workflows.glob(pat) if p.is_file()]
+        for extra in (".gitlab-ci.yml", ".gitlab/proveit.yml"):
+            if (root / extra).is_file():
+                ci_files.append(root / extra)
+        has_ci = any("gates.py test" in path.read_bytes().decode("utf8", "ignore") for path in ci_files)
+        item("no_ci_test", not has_ci, "no CI file runs gates.py test")
+    return blockers, waived
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["setup", "init", "sync", "sync-agents", "feature"])
+    parser.add_argument("action", choices=["setup", "init", "sync", "sync-agents", "feature", "status"])
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--check", action="store_true", help="read only, exit 1 if writes needed")
     parser.add_argument("--platform", choices=("github", "gitlab", "both"))
@@ -656,6 +729,17 @@ def main():
         parser.error("--title and --id require feature")
     try:
         root = args.root.resolve(strict=True)
+        if args.action == "status":
+            if not (root / ".harness/index.json").is_file():
+                raise ValueError("no .harness/index.json; run setup first")
+            blockers, waived = completion_report(root)
+            for note in waived:
+                print("waived:", note)
+            for note in blockers:
+                print("not complete:", note)
+            if not blockers:
+                print("complete: every mechanical readiness check passes or is waived")
+            return 2 if blockers else 0
         with project_lock(root):
             status = reconcile(root, args)
             if args.action != "setup" or args.check or status:

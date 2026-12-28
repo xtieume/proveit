@@ -583,6 +583,75 @@ class HarnessTest(unittest.TestCase):
             self.cli("feature", "--title", "A", code=2)
             self.assertEqual(list(Path(other).iterdir()), [])
 
+    def test_workflow_reports_configured_checks_without_module(self):
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["checks"] = {"unit": {"cwd": ".", "argv": ["echo", "ok"], "timeout": 60}}
+        data["gates"] = {"test": ["unit"]}
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        guide = (self.root / ".harness/workflow.md").read_text()
+        self.assertNotIn("No module detected. Configure a runner", guide)
+        self.assertIn("No module auto-detected", guide)
+
+    def wire_test_gate(self, argv):
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["checks"] = {"unit": {"cwd": ".", "argv": argv, "timeout": 60}}
+        data["gates"] = {"test": ["unit"]}
+        profile.write_text(json.dumps(data))
+
+    def test_status_requires_real_wiring(self):
+        self.cli("init")
+        # Empty frame: no test gate and the default overview block the run.
+        report = self.cli("status", code=2)
+        self.assertIn("no_tests", report)
+        self.assertIn("generic_overview", report)
+        # A declared but unrunnable command is caught too.
+        self.wire_test_gate(["definitely-not-a-real-cmd-xyz"])
+        self.cli("sync")
+        self.assertIn("untested", self.cli("status", code=2))
+
+    def test_status_passes_when_wired_or_waived(self):
+        self.cli("init")
+        self.wire_test_gate(["sh", "-c", "exit 0"])
+        rule = self.root / ".agents/rules/00-project-overview.md"
+        rule.write_text("---\ndescription: Project entry points\n---\n# This project\n\nReal modules here.\n")
+        self.put(".github/workflows/test.yml",
+                 "jobs:\n  test:\n    steps:\n      - run: python3 -I .harness/tools/gates.py test\n")
+        self.cli("sync")
+        # A runnable, unrun test gate is still blocked until attested.
+        self.assertIn("no_test_run", self.cli("status", code=2))
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["verified"] = ["test"]
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        self.cli("status")  # exit 0
+        # An empty project is still a valid path when each gap has a stated reason.
+        other = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(other, ignore_errors=True))
+        subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                        "init", "--root", str(other)], check=True, capture_output=True)
+        profile = other / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["completion"] = {"no_tests": "scaffold only; no runnable tests yet",
+                              "generic_overview": "empty project; nothing to describe"}
+        profile.write_text(json.dumps(data))
+        subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                        "sync", "--root", str(other)], check=True, capture_output=True)
+        done = subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                               "status", "--root", str(other)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("waived", done.stdout)
+
+    def test_setup_declares_not_complete(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        output = self.cli("setup")
+        self.assertIn("NOT complete", output)
+        self.assertIn("not complete: no_tests", output)
+
     def test_template_gitignore_covers_setup_patterns(self):
         # Copying the shipped template set then running `init` must leave no
         # ignore gap that `setup` would have filled; otherwise the run lock

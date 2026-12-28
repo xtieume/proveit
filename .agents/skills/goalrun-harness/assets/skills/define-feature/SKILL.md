@@ -17,7 +17,7 @@ Read git status, the configured base branch and the rules for affected paths. Se
 For a new feature run this once from the project root (replace the title):
 
 ```sh
-./scripts/harness feature --title "Login"
+./scripts/harness feature --title "Export a report"
 ```
 
 Read the allocated ID from the new docs/specs directory. Keep revision 1 for the initial authored scope. If the scaffold is already indexed and sync reports a changed specification, increment the revision. For changed accepted behavior bump the existing revision once. Preserve prior decisions and evidence.
@@ -26,11 +26,11 @@ Read the allocated ID from the new docs/specs directory. Keep revision 1 for the
 
 Edit docs/specs/<ID>/spec.md, not generated tables. Keep the front matter and table columns. State the actor, input, observable result, failure side effects and exclusions. Use stable atomic requirement IDs and cite the request. Read the actual check keys in .harness/profile.json and select required_checks. Set risk and list product, tests, spec, feature folder and index in allowed_paths. Use * within one path segment and ** across directories. Do not widen scope just to pass.
 
-Example for an existing Login F-0001 r2 with auth.py and test_auth.py:
+Example for an existing feature F-0001 r2 with handler.py and test_handler.py:
 
-- REQ-0001-01: an authenticated ID, including zero, creates exactly one session and returns that same object. A truthiness check must fail the zero case.
-- REQ-0001-02: a denied attempt returns None and creates no session. Assert both facts. Never record passwords.
-- Scope: auth.py, test_auth.py, docs/specs/F-0001/**, .harness/features/F-0001/** and .harness/index.json. Use project paths for your request.
+- REQ-0001-01: a valid identifier, including zero, creates exactly one record and returns that same object. A truthiness check must fail the zero case.
+- REQ-0001-02: a rejected request returns None and creates no record. Assert both facts. Keep secrets out of records.
+- Scope: handler.py, test_handler.py, docs/specs/F-0001/**, .harness/features/F-0001/** and .harness/index.json. Use project paths for your request.
 
 ```sh
 ./scripts/harness sync
