@@ -57,6 +57,25 @@ class Evidence(unittest.TestCase):
             import time
             time.sleep(1)
             self.assertFalse((root/"leak").exists())
+            if sys.platform != "win32":
+                import signal
+                ui["timeout"] = 30
+                data["gates"]["push-selection"] = []
+                profile.write_text(json.dumps(data))
+                renderer = root/"render.py"
+                renderer.write_text(renderer.read_text().replace("time.sleep(8)", 'open("ready","w").close(); time.sleep(8)'))
+                commit()
+                with subprocess.Popen([sys.executable, "-I", ".harness/tools/gates.py", "push-selection"],
+                                      cwd=root) as gate:
+                    deadline = time.monotonic() + 8
+                    while not (root/"ready").exists():
+                        self.assertIsNone(gate.poll())
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(.02)
+                    gate.send_signal(signal.SIGINT)
+                    self.assertNotEqual(gate.wait(timeout=6), 0)
+                time.sleep(1.7)
+                self.assertFalse((root/"leak").exists())
 
 
 if __name__ == "__main__":

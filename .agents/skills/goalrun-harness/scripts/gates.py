@@ -94,7 +94,7 @@ def configured_plan(profile, args):
     return commands
 
 
-def run_check(argv, cwd, timeout, **kwargs):
+def run_check(argv, cwd, timeout, *, capture_wrapper=False, **kwargs):
     """Keep fixture servers in the check's process tree until timeout or interruption."""
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                else {"start_new_session": True})
@@ -107,7 +107,15 @@ def run_check(argv, cwd, timeout, **kwargs):
                     subprocess.run(["taskkill.exe", "/PID", str(child.pid), "/T", "/F"],
                                    stdin=subprocess.DEVNULL, timeout=10)
                 else:
-                    os.killpg(child.pid, signal.SIGKILL)
+                    if capture_wrapper:
+                        # Let the wrapper reap its isolated producer group first.
+                        child.send_signal(signal.SIGINT)
+                        try:
+                            child.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            pass
+                    if child.returncode is None:
+                        os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass  # The group exited between the timed wait and the kill.
             finally:
@@ -130,7 +138,7 @@ def main():
             return 0
         for name, argv, cwd, timeout in commands:
             print(f"running {name}", file=sys.stderr)
-            code = run_check(argv, cwd, timeout)
+            code = run_check(argv, cwd, timeout, capture_wrapper=name == "ui-capture")
             if code:
                 return code if code > 0 else 128 - code
         return 0
