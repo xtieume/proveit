@@ -1,0 +1,23 @@
+{
+  "acceptance": [
+    "REQ-0002-01",
+    "REQ-0002-02"
+  ],
+  "allowed_paths": [
+    "README.md",
+    "README.vi.md",
+    "README.ja.md",
+    "docs/install.md",
+    "docs/contributing.md",
+    "docs/runs-and-reports.md",
+    ".harness/features/F-0002/**",
+    "docs/specs/F-0002/**"
+  ],
+  "behavior": "Introduce the project in three languages and keep reference guides in docs",
+  "dependencies": [],
+  "id": "F-0002",
+  "required_checks": [],
+  "revision": 1,
+  "risk": "low",
+  "spec": "docs/specs/F-0002/spec.md"
+}

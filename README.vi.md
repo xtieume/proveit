@@ -1,263 +1,132 @@
-<p align="center">
-  <a href="README.md"><img alt="English" src="https://img.shields.io/badge/EN-English-blue?style=flat-square"></a>
-  <a href="README.vi.md"><img alt="Tiếng Việt" src="https://img.shields.io/badge/VI-Tiếng_Việt-cc6699?style=flat-square"></a>
+<p align="right">
+  <a href="README.md">English</a> · <strong>Tiếng Việt</strong> · <a href="README.ja.md">日本語</a>
 </p>
 
-<h1 align="center">proveit</h1>
+# proveit
 
-<p align="center"><strong>Agent báo xong? Bắt nó chứng minh.</strong></p>
+**Agent báo xong? Bắt nó chứng minh.**
 
-<p align="center">
-  <a href=".claude-plugin/plugin.json"><img alt="Version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Fproveit%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square"></a>
-  <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-ready-d97757?style=flat-square">
-  <img alt="Codex" src="https://img.shields.io/badge/Codex-ready-412991?style=flat-square">
-  <img alt="ZCode" src="https://img.shields.io/badge/ZCode-ready-informational?style=flat-square">
-  <img alt="Cursor" src="https://img.shields.io/badge/Cursor-ready-black?style=flat-square">
-  <img alt="Antigravity" src="https://img.shields.io/badge/Antigravity-ready-4285F4?style=flat-square">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/xtieume/proveit?color=green&style=flat-square"></a>
-  <a href="https://github.com/xtieume/proveit/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/xtieume/proveit?color=f5a623&style=flat-square"></a>
-</p>
+[![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Fproveit%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square)](.claude-plugin/plugin.json)
+[![CI](https://github.com/xtieume/proveit/actions/workflows/test.yml/badge.svg)](https://github.com/xtieume/proveit/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/github/license/xtieume/proveit?color=2ea043&style=flat-square)](LICENSE)
 
-<p align="center">
-  <a href="#bắt-đầu"><img alt="Bắt đầu" src="https://img.shields.io/badge/Bắt_đầu-2EA043?style=for-the-badge"></a>
-  <a href="docs/how-it-works.vi.md"><img alt="Cách hoạt động" src="https://img.shields.io/badge/Cách_hoạt_động-1F6FEB?style=for-the-badge&logo=mermaid&logoColor=white"></a>
-  <a href="../../releases"><img alt="Các bản phát hành" src="https://img.shields.io/badge/Bản_phát_hành-6E7681?style=for-the-badge&logo=github&logoColor=white"></a>
-</p>
+`proveit` là bộ skill cho các coding agent (Claude Code, Codex, ZCode, Cursor, Antigravity, Gemini CLI và nhiều host khác). Nó chốt từng requirement bằng một ID, biến mỗi cái thành test thật trên framework của chính repo, build tới khi toàn bộ ledger exit 0 — rồi **cố tình làm hỏng code** để chứng minh từng test thật sự bắt được đúng con bug nó canh.
 
-<p align="center">
-  <a href="docs/how-it-works.vi.md#1-dây-chuyền"><img alt="Dây chuyền" src="https://img.shields.io/badge/1-Dây_chuyền-8957e5?style=flat-square"></a>
-  <a href="docs/how-it-works.vi.md#2-khác-gì"><img alt="Khác gì" src="https://img.shields.io/badge/2-Khác_gì-1f6feb?style=flat-square"></a>
-  <a href="docs/how-it-works.vi.md#3-một-row-được-quyết-thế-nào"><img alt="Một row được quyết thế nào" src="https://img.shields.io/badge/3-Một_row_được_quyết_thế_nào-2ea043?style=flat-square"></a>
-  <a href="docs/how-it-works.vi.md#4-chứng-minh-chính-những-cái-check"><img alt="Chứng minh các check" src="https://img.shields.io/badge/4-Chứng_minh_các_check-d97757?style=flat-square"></a>
-</p>
-
-proveit là bộ skill cho agent không tin chữ "xong" suông. Nó chốt từng requirement, biến mỗi cái thành test thật, build tới khi mọi check exit 0 — rồi cố tình làm hỏng code để chứng minh từng test thật sự bắt được đúng con bug nó canh.
-
-## "Xong" chỉ là lời nói. proveit đòi bằng chứng.
-
-Bạn nhờ AI agent build một tính năng. Nó báo xong. Bạn kiểm tra: thiếu một requirement, một test chưa từng được viết, cái edge case ở comment thứ ba của ticket bị bỏ qua. Bạn hỏi lại. Nó tìm ra thêm. Lặp lại.
-
-Tệ hơn: những test nó đã viết đều xanh. Nhưng chúng có test gì không?
-
-proveit cắt đứt vòng lặp đó.
-
-**Requirement nào cũng được đếm.** Mỗi cái có id, một câu hỏi có/không và dòng gốc nó được lấy ra. Không gì lặng lẽ biến mất.
-
-**Test thật, không phải checklist.** Requirement thành test case, test case thành test bằng framework và runner của chính repo.
-
-**Xong nghĩa là exit 0.** `goalrun` build từng phase và không báo xong khi cả ledger chưa pass. Không "xong, còn chờ X". Không "tôi đã kiểm tay rồi".
-
-**Test phải biết cắn.** `--verify` cài đúng con bug mà mỗi test sinh ra để bắt, rồi chạy lại. Vẫn xanh? `HOLLOW`. Đỏ vì chương trình sập, không test nào chạy, hay đỏ không lặp lại? `CRASHED`, `RAN NOTHING`, `FLAKY`. Chỉ test đỏ đúng lý do mới được tính.
-
-## Từ ticket tới ship
-
-Chuỗi lõi, mỗi chặng một lần bàn giao. Dùng riêng từng chặng, hoặc ghép lại và giao trọn công việc:
-
-| Bước | Skill | Bạn nhận được |
-| ---- | ----- | ------------- |
-| 1. Yêu cầu | `docs-review` | Các id `REQ-` nguyên tử, mỗi cái là một câu có/không, kèm trích dẫn dòng gốc |
-| 2. Test | `testcase` | Các id `TC-` truy về một `REQ-`, implement thành test bằng framework của chính repo |
-| 3. Build & chứng minh | `goalrun` | Phần implement, từng phase, tới khi ledger exit 0 và mỗi check được chứng minh là bắt được bug của nó |
-
-Bốn sơ đồ về chuỗi đó, và về cách `goalrun` quyết định một row và chứng minh một check: [Các skill này làm việc thế nào](docs/how-it-works.vi.md).
+[Bắt đầu](#bắt-đầu) · [Ví dụ bắt test rỗng](#bắt-một-test-rỗng) · [Cách hoạt động](#cách-hoạt-động) · [Danh sách skill](#danh-sách-skill) · [Cài đặt](#cài-đặt) · [Sơ đồ kiến trúc](docs/how-it-works.vi.md)
 
 ## Bắt đầu
 
-1. Cài plugin (ví dụ Claude Code; [host khác xem bên dưới](#cài-đặt)):
-   ```bash
-   claude plugin marketplace add xtieume/proveit
-   claude plugin install proveit@proveit-marketplace
-   ```
-2. Đưa nó một spec: *"viết test case cho spec.md"*.
-3. Giao phần build: *"/goalrun build tính năng export, chạy tới khi xong"*.
-
-> [!TIP]
-> **Trên Claude Code, mở đầu bằng `/goal`.** `/goal` đặt một điều kiện được kiểm sau mỗi lượt, và Claude cứ làm tiếp tới khi điều kiện đạt — nên phiên chạy không dừng giữa chừng để hỏi có làm tiếp không:
-> ```
-> /goal /goalrun build tính năng export — xong khi --verify toàn ledger exit 0 và bằng chứng còn hiệu lực
-> ```
-
-> [!TIP]
-> **Nghĩ là đã xong rồi?** Hỏi *"cái này xong thật chưa?"* — `goalrun` kiểm lại công việc theo ledger và chỉ ra chỗ nào còn đỏ.
-
-## Tiếp tục công việc qua nhiều agent
-
-Mỗi mục tiêu là một run có tên trong `.testcases/runs/<id>/`, ngoài git; bảng test case chỉ vào
-repo khi bạn chỉ định đường dẫn. Agent khác trong cùng workspace tiếp tục như sau:
-
-```bash
-GOALRUN=.agents/skills/goalrun/scripts/goalrun.py
-python3 "$GOALRUN" init export-v1 --goal "Ship CSV export" --spec spec.md   # trước khi sửa
-python3 "$GOALRUN" resume export-v1 --owner agent-a   # lưu token từ JSON vào TOKEN
-python3 "$GOALRUN" checkpoint export-v1 --token "$TOKEN" --phase build --next "Implement TC-EXP-004"
-python3 "$GOALRUN" release export-v1 --token "$TOKEN" --note "Continue TC-EXP-004"
-python3 "$GOALRUN" resume export-v1 --owner agent-b   # nhận token mới
-```
-
-Owner mới chạy lại `--verify` toàn ledger trước khi báo xong. Chi tiết:
-[Các skill này làm việc thế nào §5](docs/how-it-works.vi.md#5-run-độc-lập-và-bàn-giao-giữa-agent).
-
-## Báo cáo và bằng chứng
-
-Mỗi lần chạy ledger được ghi thành R1, R2, … trong `history.jsonl` của run. Một lệnh biến lịch sử đó
-thành một trang HTML, không cần model: kết luận, lần chạy mới nhất so với lần trước, mọi lần chạy kèm
-thời gian, các dòng cần xử lý và toàn bộ dòng có bộ lọc.
-
-```bash
-python3 "$GOALRUN" report export-v1                   # trang tiếng Anh trong .testcases/runs/export-v1/
-python3 "$GOALRUN" report export-v1 --lang vi         # ngôn ngữ bất kỳ; nội dung requirement lấy từ cache bản dịch
-python3 "$GOALRUN" report export-v1 --evidence        # kèm ảnh, video, log; exit 1 khi thiếu
-python3 "$GOALRUN" evidence export-v1                 # mỗi test case có gì, thiếu gì
-```
-
-Bằng chứng là bất kỳ thứ gì cột `Evidence` của `testcases.md` khai báo (`IMG`, `VID`, `LOG`, `API`,
-`FILE`, `PDF`…). Test ghi file vào `$GOALRUN_ARTIFACTS`; rê chuột vào thumbnail để xem lần chạy trước
-và sau cạnh nhau. Chi tiết: [goalrun/references/report.md](.agents/skills/goalrun/references/report.md).
-
-## Cài đặt
-
-**Claude Code** — cài qua marketplace, lấy toàn bộ skill trong repo:
+Cài plugin (ví dụ Claude Code; [host khác xem bên dưới](#cài-đặt)):
 
 ```bash
 claude plugin marketplace add xtieume/proveit
 claude plugin install proveit@proveit-marketplace
 ```
 
-**ZCode** — cùng luồng, đọc `.zcode-plugin/`:
+Sau đó trong repo của bạn:
 
-```bash
-zcode plugin marketplace add xtieume/proveit
-zcode plugin install proveit@proveit-marketplace
+1. Đưa agent một spec: *"viết test case cho spec.md"*.
+2. Giao phần build: *"/goalrun build tính năng export, chạy tới khi xong"*.
+
+> [!TIP]
+> Trên Claude Code, mở đầu bằng `/goal` để agent tự chạy tiếp tới khi điều kiện đạt:
+>
+> `/goal /goalrun build tính năng export — xong khi --verify toàn ledger exit 0 và bằng chứng còn hiệu lực`
+>
+> Nghĩ là việc đã xong rồi? Hỏi *"cái này xong thật chưa?"* — `goalrun` kiểm lại theo ledger và chỉ rõ từng dòng còn đỏ.
+
+## Bắt một test rỗng
+
+Test xanh không đồng nghĩa code đã được bảo vệ. Một test chỉ kiểm tra kiểu trả về vẫn xanh ngay cả khi tính năng bị hỏng.
+
+Dưới đây là kết quả thật từ `goalrun.py --verify` với quy tắc giảm giá 10% (`REQ-DISC-01`). Ledger cài chủ đích một lỗi (`return int(subtotal_cents * 0.9)` -> `return subtotal_cents`) rồi chạy lại bộ test:
+
+```text
+$ python3 "$GOALRUN" --run discount-demo --token "$TOKEN" --verify
+REQ-DISC-01  PASS  Apply 10% discount when subtotal >= 100 — OK
+
+1 break row(s); a check takes 0.3s–0.3s; proof ≈ 0.6s
+HOLLOW REQ-DISC-01 — check still passed after break; it does not test what it claims
+
+NOT DONE — the ledger is not proven
 ```
 
-**Codex app / CLI** — thêm marketplace của repo rồi cài plugin:
+Test (`assertIsInstance(total_cents(12000), int)`) vẫn xanh trên code hỏng, nên `goalrun` đánh dấu `HOLLOW` (exit 1) và khôi phục nguyên trạng file từng byte một. Khi thay bằng `assertEqual(total_cents(12000), 10800)`:
+
+```text
+$ python3 "$GOALRUN" --run discount-demo --token "$TOKEN" --verify
+REQ-DISC-01  PASS  Apply 10% discount when subtotal >= 100 — OK
+
+1 break row(s); a check takes 0.2s–0.2s; proof ≈ 0.5s
+VERIFIED REQ-DISC-01 — FAILED (failures=1)
+
+DONE — the ledger passes and every break was caught
+```
+
+Chỉ test đỏ đúng lý do mới được tính. `--verify` bắt `HOLLOW` (vẫn pass khi đã cài bug), `CRASHED` (chương trình sập trước khi test đánh giá), `RAN NOTHING` (không test nào chạy) và `FLAKY` (đỏ không lặp lại) — tất cả đều exit 1.
+
+## Cách hoạt động
+
+Mỗi chặng bàn giao danh sách ID tường minh sang chặng sau và báo lỗi thẳng thay vì im lặng cho qua. Dùng riêng từng chặng hoặc nối cả ba:
+
+| Chặng | Skill | Đầu ra |
+| ----- | ----- | ------ |
+| 1. Yêu cầu | `docs-review` | Các ID `REQ-` nguyên tử, mỗi cái là một câu hỏi có/không kèm trích dẫn dòng gốc |
+| 2. Test | `testcase` | Các ID `TC-` truy về một `REQ-`, implement bằng framework test của chính repo |
+| 3. Build & chứng minh | `goalrun` | Implement từng phase tới khi ledger exit 0 và `--verify` chứng minh mọi check đều biết cắn |
+
+Xem [Các skill này làm việc thế nào](docs/how-it-works.vi.md) với bốn sơ đồ Mermaid về dây chuyền, cách quyết định một dòng, kiểm chứng đột biến và bàn giao giữa các agent.
+
+## Danh sách skill
+
+Mỗi skill dẫn tới file `SKILL.md` tham chiếu (điều kiện kích hoạt, workflow, flag, script).
+
+| Nhóm | Skill | Vai trò | Kích hoạt |
+| ---- | ----- | ------- | --------- |
+| Build | [`goalrun-harness`](.agents/skills/goalrun-harness/SKILL.md) | Thiết lập thư mục tính năng, quy tắc và bộ skill vòng đời từ lập kế hoạch tới PR/MR, CI và phát hành (GitHub hoặc GitLab) | *"thiết lập khung kiểm thử cho dự án này"* |
+| Build | [`goalrun`](.agents/skills/goalrun/SKILL.md) | Biến mục tiêu thành ledger check, giao từng phase cho subagent độc lập build, không báo xong khi chưa exit 0; cũng kiểm tra lại việc đã báo xong | *"làm X, chạy tới khi xong"*, *"cái này xong thật chưa?"* |
+| Build | [`normalize`](.agents/skills/normalize/SKILL.md) | Viết lại prompt đời thường lan man thành prompt kỹ thuật gọn với tiêu chí hỏi lại và tiêu chí xong rõ ràng | *"chuẩn hóa prompt này cho /goalrun"* |
+| Kiểm chứng | [`testcase`](.agents/skills/testcase/SKILL.md) | Sinh test case từ spec hoặc Figma, tự tấn công tìm case sót, implement case tự động hóa được và lập báo cáo lỗi cho case fail | *"viết test case cho…"* |
+| Kiểm chứng | [`docs-review`](.agents/skills/docs-review/SKILL.md) | Đối chiếu tài liệu với spec, mỗi kết luận kèm trích dẫn dòng | *"review docs theo spec.md"* |
+| Thu thập | [`playwright-cdp`](.agents/skills/playwright-cdp/SKILL.md) | Kéo trang Notion và thread Slack (nội dung, toàn bộ comment, file đính kèm) về markdown qua browser đang đăng nhập | *"đọc trang Notion này"*, *"lấy thread Slack này"* |
+
+Mọi script chỉ dùng stdlib của Python 3 hoặc Node, không cần cài thêm trừ `playwright-cdp` (`cd .agents/skills/playwright-cdp/scripts && npm install`).
+
+## Cài đặt
+
+**Claude Code**
+
+```bash
+claude plugin marketplace add xtieume/proveit
+claude plugin install proveit@proveit-marketplace
+```
+
+**Codex app / CLI**
 
 ```bash
 codex plugin marketplace add xtieume/proveit
 codex plugin add proveit@proveit-marketplace
 ```
 
-Với bản clone local, dùng `codex plugin marketplace add ./proveit`.
-Trong app, chọn marketplace `proveit` ở Plugins. Mở phiên mới sau khi cài.
-Xem [hướng dẫn Codex](.codex/INSTALL.md) cho CLI cũ, Windows và cập nhật.
-Đây là marketplace của repo, tách biệt với thư mục plugin công khai của OpenAI.
-
-**Các host plugin khác** — dùng chung toàn bộ bộ skill:
-
-| Host | Cài đặt | Đóng gói |
-| ---- | ------- | -------- |
-| Cursor | Thêm URL GitHub vào Settings → Plugins nếu phiên bản hỗ trợ, hoặc dùng native skills bên dưới | `.cursor-plugin/plugin.json` |
-| Devin CLI | `devin plugins install xtieume/proveit` | `.devin-plugin/plugin.json` + `skills/` ở root |
-| Kimi Code | `/plugins install https://github.com/xtieume/proveit` | `.kimi-plugin/plugin.json` |
-| Hermes Agent | `hermes plugins install xtieume/proveit --enable` | `.hermes-plugin/` đăng ký từng skill |
-| Muse | Clone repo, rồi `muse plugins install ./proveit` | `.muse-plugin/` liệt kê từng skill |
-| Gemini CLI | `gemini extensions install https://github.com/xtieume/proveit` | `gemini-extension.json` + `skills/` ở root |
-| Pi | `pi install git:github.com/xtieume/proveit` | `package.json` → `pi.skills` |
-| Factory Droid | `droid plugin marketplace add https://github.com/xtieume/proveit`, rồi `droid plugin install proveit@proveit-marketplace` | Marketplace tương thích Claude |
-| GitHub Copilot CLI | `copilot plugin marketplace add xtieume/proveit`, rồi `copilot plugin install proveit@proveit-marketplace` | Marketplace tương thích Claude |
-| Qwen Code | `qwen extensions install xtieume/proveit` | Marketplace tương thích Claude |
-
-Trước khi các file này được publish, cài từ bản clone local nếu host hỗ trợ.
-Mở phiên mới sau khi cài. Workflow yêu cầu subagent độc lập cần host có công cụ
-ủy nhiệm; skill thu thập qua browser cần bước setup bên dưới. Cấu trúc đóng gói
-tham khảo [các adapter của Superpowers](https://github.com/obra/superpowers).
-
-**Cursor / Antigravity / OpenCode — native skills** — clone vào nơi cố định,
-rồi liên kết từng skill vào project cần dùng:
+**ZCode**
 
 ```bash
-git clone https://github.com/xtieume/proveit.git /absolute/path/to/proveit
-mkdir -p .agents/skills
-for skill in /absolute/path/to/proveit/.agents/skills/*; do
-  ln -s "$skill" .agents/skills/
-done
+zcode plugin marketplace add xtieume/proveit
+zcode plugin install proveit@proveit-marketplace
 ```
 
-`ln -s` giữ entry đã có và báo lỗi nếu trùng tên. Để cài toàn cục, tạo thư mục của
-host bên dưới rồi liên kết hoặc copy từng skill vào đó:
+Cũng đã đóng gói sẵn cho **Cursor, Antigravity, OpenCode, Gemini CLI, Devin CLI, Kimi Code, Hermes Agent, Muse, Pi, Factory Droid, GitHub Copilot CLI và Qwen Code**, cùng hướng dẫn cài riêng từng skill và symlink native. Xem đầy đủ tại [Hướng dẫn cài đặt](docs/install.md).
 
-| Host | Thư mục skill toàn cục |
-| ---- | --------------------- |
-| Codex | `~/.agents/skills/` |
-| Cursor | `~/.cursor/skills/` |
-| Antigravity | `~/.gemini/antigravity/skills/` |
-| OpenCode | `~/.config/opencode/skills/` |
-| Claude Code | `~/.claude/skills/` |
+## Run độc lập, bàn giao và báo cáo
 
-Xem [hướng dẫn OpenCode](.opencode/INSTALL.md) để có lệnh đầy đủ. Trên Windows,
-copy folder thay cho symlink. Mỗi host chọn một cách cài, tránh nạp trùng bộ skill
-qua cả plugin lẫn native skills.
+Mỗi mục tiêu là một run có tên nằm trong `.testcases/runs/<id>/` (ngoài git). Nhiều agent có thể bàn giao công việc qua token của `init`, `resume`, `checkpoint`, `release`, và lệnh `goalrun report` xuất một trang HTML độc lập kèm lịch sử đối chiếu và bằng chứng từ `$GOALRUN_ARTIFACTS` (`IMG`, `VID`, `LOG`, `API`, `FILE`, `PDF`).
 
-**Chỉ một skill** — copy `.agents/skills/<name>/` vào thư mục tương ứng.
-Khi dùng `docs-review/` hoặc `testcase/`, copy thêm `goalrun/` để giữ trạng thái run.
-Skill kích hoạt bằng ngôn ngữ tự nhiên. Cách gọi trực tiếp tùy host:
-`$testcase` trên Codex, `/<name>` nếu hỗ trợ, hoặc công cụ `skill` trên OpenCode.
+Xem chi tiết lệnh và tùy chọn tại [Runs, handoff, and reports](docs/runs-and-reports.md).
 
-## Danh sách skill
+## Đóng góp
 
-Mỗi tên link tới `SKILL.md` của nó — đó là tài liệu tham chiếu cho skill đó: điều kiện kích hoạt, workflow, flag, script.
+Xem [Contributing and repository layout](docs/contributing.md) để nắm quy ước chung, cách thêm skill mới (`python3 scripts/sync_plugins.py`), cơ chế tự động tăng version khi release và sơ đồ thư mục.
 
-### Build
+## Giấy phép
 
-| Skill | Làm gì | Kích hoạt |
-| ----- | ------ | --------- |
-| [`goalrun-harness`](.agents/skills/goalrun-harness/SKILL.md) | Thiết lập thư mục tính năng, quy tắc và kỹ năng từ lập kế hoạch, kiểm thử đến mở đề nghị hợp nhất và phát hành trên GitHub hoặc GitLab | "thiết lập khung kiểm thử cho dự án này" |
-| 🎯 [`goalrun`](.agents/skills/goalrun/SKILL.md) | Biến một mục tiêu thành ledger các check, giao từng phase cho subagent độc lập build, và không báo xong khi script chưa exit 0. Cũng kiểm tra lại việc người khác đã báo xong | "làm X, chạy tới khi xong", "cái này xong thật chưa?" |
-| ✍️ [`normalize`](.agents/skills/normalize/SKILL.md) | Viết lại một prompt đời thường lan man thành prompt kỹ thuật gọn — giữ nguyên yêu cầu, chuyển sang dạng mệnh lệnh, nói rõ khi nào hỏi lại và thế nào là xong | "chuẩn hóa prompt này cho /goalrun" |
-
-### Kiểm chứng
-
-| Skill | Làm gì | Kích hoạt |
-| ----- | ------ | --------- |
-| 🧪 [`testcase`](.agents/skills/testcase/SKILL.md) | Sinh test case từ requirement hoặc từ design Figma, tự tấn công output của mình để tìm case bị sót, rồi implement các case automatable thành test chạy được và viết bug report cho cái fail | "viết test case cho…" |
-| 📋 [`docs-review`](.agents/skills/docs-review/SKILL.md) | Đối chiếu tài liệu với spec: spec yêu cầu gì vs tài liệu thực sự viết gì, mỗi verdict kèm trích dẫn | "review docs theo spec.md" |
-
-### Thu thập
-
-| Skill | Làm gì | Kích hoạt |
-| ----- | ------ | --------- |
-| 📥 [`playwright-cdp`](.agents/skills/playwright-cdp/SKILL.md) | Trang Notion và thread Slack → markdown qua browser đang đăng nhập: nội dung, toàn bộ comment, và file đính kèm tải về | "đọc trang Notion này", "lấy thread Slack này" |
-
-## Quy ước chung
-
-Quy ước mà mọi skill ở đây tuân theo, để đoán được một skill mới trước khi mở nó ra:
-
-- **`SKILL.md` giữ nhỏ.** Chi tiết nằm trong `references/`, chỉ load khi task cần.
-- **Review trước khi trả kết quả.** Skill nào tạo ra deliverable đều kết thúc bằng một vòng subagent độc lập: tự dựng lại công việc và tấn công nó, lặp đến khi một round không thêm được gì.
-- **Script chỉ dùng stdlib.** Python hoặc Node, không cần cài gì trừ khi skill nói rõ; script lint output thay vì tin vào nó.
-- **Verdict phải có bằng chứng.** Mọi khẳng định về tài liệu hay requirement đều trích dẫn dòng đã lấy ra.
-
-Bước cài thêm, với skill nào cần:
-
-```bash
-cd .agents/skills/playwright-cdp/scripts && npm install   # một lần
-```
-
-## Thêm skill mới
-
-Bỏ một folder vào `.agents/skills/<name>/` gồm `SKILL.md` (frontmatter `name` + `description`), kèm `references/` và `scripts/` nếu cần. Host đọc thư mục sẽ tự nhận skill. Muse cần danh sách tường minh: chạy `python3 scripts/sync_plugins.py` sau khi thêm hoặc xóa skill; CI kiểm tra sai lệch. Thêm một dòng vào bảng bên trên. Version không sửa tay: merge vào `main` sẽ tự đồng bộ version cho mọi manifest plugin, marketplace, Gemini, Pi và Hermes, tạo tag và publish release — commit `feat:` bump minor, có `!` hoặc `BREAKING CHANGE` bump major, còn lại bump patch.
-
-## Cấu trúc
-
-```
-.agents/skills/<name>/     SKILL.md + references/ + scripts/
-.claude-plugin/            manifest cho Claude Code
-.zcode-plugin/             manifest cho ZCode
-.codex-plugin/             metadata plugin Codex
-.agents/plugins/           marketplace repo cho Codex
-.cursor-plugin/            metadata plugin Cursor
-.devin-plugin/             metadata plugin Devin
-.kimi-plugin/              metadata plugin Kimi
-.hermes-plugin/            manifest Hermes + đăng ký native skills
-.muse-plugin/              manifest Muse + marketplace
-.codex/INSTALL.md          hướng dẫn cài Codex
-.opencode/INSTALL.md       hướng dẫn native skills OpenCode
-skills -> .agents/skills   bộ skill chung cho host đọc skills ở root
-gemini-extension.json      metadata extension Gemini CLI
-package.json               metadata package Pi
-scripts/sync_plugins.py    version release + danh sách skill Muse
-```
-
-## License
-
-MIT
+[MIT](LICENSE)
