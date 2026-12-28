@@ -475,7 +475,9 @@ def reconcile(root, args):
                 continue
             path = local(root, name)
             data = changes[path] if path in changes else path.read_bytes()
-            if b"\r\n" in data:
+            # Outside Git, check mode compares portable content. Setup still
+            # repairs executable bytes, and Git checkouts must be runnable.
+            if b"\r\n" in data and (not args.check or (root / ".git").exists()):
                 changes[path] = data.replace(b"\r\n", b"\n")
             rule = f"/{name} text eol=lf".encode()
             if rule not in content.splitlines():
