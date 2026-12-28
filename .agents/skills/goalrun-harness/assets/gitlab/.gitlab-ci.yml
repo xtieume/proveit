@@ -19,7 +19,11 @@ change-description:
     - |
       if [ -z "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-}" ]; then
         git check-ref-format "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
-        git fetch --no-tags origin "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        target_repo=origin
+        if [ "$CI_PROJECT_PATH" != "$CI_MERGE_REQUEST_PROJECT_PATH" ]; then
+          target_repo="$CI_MERGE_REQUEST_PROJECT_URL.git"
+        fi
+        GIT_TERMINAL_PROMPT=0 git fetch --no-tags -- "$target_repo" "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
         PROVEIT_TARGET_SHA=$(git rev-parse FETCH_HEAD)
         export PROVEIT_TARGET_SHA
       fi

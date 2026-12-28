@@ -126,7 +126,7 @@ Run ./scripts/harness verify and require current evidence from the selected adap
 ### 7. Open and follow the request
 
 - [ ] Compare HEAD with the verified commit and confirm the index and worktree remain clean. After any change, including an empty commit, resume verification at stage 5 and renew approval before pushing.
-- [ ] Use open-pr. Fill all 15 sections in order with evidence or a reason for N/A. Validate with python3 .harness/tools/description.py BODY.md --base BASE_SHA using the actual merge base.
+- [ ] Use open-pr. Fill all 15 sections in order with evidence or a reason for N/A. Validate with python3 .harness/tools/description.py BODY.md --base BASE_SHA using the current target branch SHA.
 - [ ] With authorization and current approval, push using git push -u origin BRANCH through the hook. Update an existing request instead of creating a duplicate. Without authorization keep a local draft.
 <!-- github:start -->
 - GitHub: gh pr list --head BRANCH, gh pr create --base BASE --head BRANCH --title TITLE --body-file BODY.md, gh pr checks --watch.
