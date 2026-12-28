@@ -192,7 +192,9 @@ def metadata_text(front, key):
     raw = re.split(r"(?:^|[ \t]+)#", raw, maxsplit=1)[0].strip()
     if re.fullmatch(r"[>|][-+1-9]{0,2}", raw):
         return re.match(r"(?:\n[ \t]+[^\n]*)*", front[match.end():])[0].strip()
-    return "" if raw.lower() in ("null", "~") else raw
+    if raw.startswith(("[", "{")) or raw.lower() in ("null", "~", "true", "false"):
+        return ""
+    return raw
 
 
 def lint_instructions(root, profile, catalog, changes, local, visible_lines):
@@ -231,19 +233,18 @@ def lint_instructions(root, profile, catalog, changes, local, visible_lines):
         if (not sep or not front.startswith("---\n") or metadata_text(front, "name") != path.parent.name
                 or not metadata_text(front, "description") or not authored.strip()):
             raise ValueError(f"{name}: expected matching name, description and skill body")
-        for line in visible_lines(body, include_definitions=True):
-            links = re.findall(r"!?\[[^]\n]*\]\((<[^>]+>|[^\s)]+)", line)
-            definition = re.match(r"^ {0,3}\[[^]]+\]:\s*(<[^>]+>|[^\s]+)", line)
-            if definition:
-                links.append(definition[1])
-            for link in links:
-                url = urlsplit(link.strip("<>"))
-                if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
-                    continue
-                target = (path.parent / unquote(url.path)).resolve()
-                if not target.is_relative_to(root) or (
-                        changes[target] is None if target in changes else not target.exists()):
-                    raise ValueError(f"{name}: broken local link {link}")
+        visible = "\n".join(visible_lines(body, include_definitions=True))
+        links = re.findall(r"!?\[[^]\n]*\]\((<[^>\n]+>|[^\s)]+)", visible)
+        links.extend(re.findall(r"^ {0,3}\[[^]\n]+\]:[ \t]*(?:\n[ \t]+)?(<[^>\n]+>|[^\s]+)",
+                                visible, re.M))
+        for link in links:
+            url = urlsplit(link.strip("<>"))
+            if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
+                continue
+            target = (path.parent / unquote(url.path)).resolve()
+            if not target.is_relative_to(root) or (
+                    changes[target] is None if target in changes else not target.exists()):
+                raise ValueError(f"{name}: broken local link {link}")
 
 
 def verify_checkout(name, checkout):

@@ -64,11 +64,12 @@ class HarnessTest(unittest.TestCase):
         skill.write_bytes(skill.read_text().replace("wrong", "custom").replace("\n", "\r\n").encode())
         self.assertIn("broken local link", self.cli("sync", code=2))
         self.put(".agents/skills/custom/guide.md", "Local guide.\n")
+        for invalid in (">", "[]", "# Comment only"):
+            self.put(".agents/skills/custom/SKILL.md",
+                     f"---\nname: custom # Valid comment\ndescription: {invalid}\n---\nGuide.\n")
+            self.assertIn("expected matching name", self.cli("sync", code=2))
         self.put(".agents/skills/custom/SKILL.md",
-                 "---\nname: custom # Valid comment\ndescription: >\n---\nGuide.\n")
-        self.assertIn("expected matching name", self.cli("sync", code=2))
-        self.put(".agents/skills/custom/SKILL.md",
-                 "---\nname: custom # Valid comment\ndescription: Valid.\n---\n[Guide][guide]\n\n[guide]: missing.md\n")
+                 "---\nname: custom # Valid comment\ndescription: Valid.\n---\n[Guide][guide]\n\n[guide]:\n  missing.md\n")
         self.assertIn("broken local link", self.cli("sync", code=2))
         skill.write_text(skill.read_text().replace("missing.md", "guide.md"))
         self.cli("sync")
