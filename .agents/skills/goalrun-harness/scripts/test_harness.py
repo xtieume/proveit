@@ -148,11 +148,31 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("both belong to the project", self.cli("setup", code=2))
         self.assertFalse((self.root / "AGENTS.md").exists())
 
-    def test_ci_can_run_the_gate_through_the_launcher(self):
-        self.put(".github/workflows/ci.yml",
-                 "jobs:\n  t:\n    steps:\n      - run: ./.harness/proveit/harness gate test\n")
-        self.assertTrue(harness.ci_runs_test(self.root, [["harness", "gate", "test"]]))
-        self.assertFalse(harness.ci_runs_test(self.root, [["harness", "gate", "lint"]]))
+    def test_ci_can_run_the_gate_through_the_installed_launcher(self):
+        self.put(".harness/profile.json", '{"gates": [{"id": "unit"}]}')
+        self.put("scripts/harness", "native")
+        self.cli("setup")
+        self.put(".harness/proveit/profile.json", json.dumps(
+            {"schema": 1, "checks": {"unit": {"argv": ["true"]}}, "gates": {"test": ["unit"]}}))
+        self.cli("sync")
+        for command, blocked in (("./scripts/harness gate test", True),
+                                 ("./.harness/proveit/harness gate lint", True),
+                                 ("./.harness/proveit/harness gate test", False)):
+            self.put(".github/workflows/ci.yml", f"jobs:\n  t:\n    steps:\n      - run: {command}\n")
+            blockers, _ = harness.completion_report(self.root)
+            self.assertEqual(any(b.startswith("no_ci_test") for b in blockers), blocked, command)
+
+    def test_rules_and_skills_with_the_same_name_both_count(self):
+        for number in range(10):
+            self.put(f".agents/rules/project-{number}.md", "rule")
+            self.put(f".agents/skills/project-{number}/SKILL.md", "skill")
+        self.assertEqual(harness.profile_path_for(self.root), self.root / ".harness/proveit/profile.json")
+
+    def test_auto_profile_without_checks_and_unrelated_index(self):
+        self.put(".harness/profile.json", '{"schema": 1, "discovery": "auto"}')
+        self.cli("setup", "--check", code=1)
+        self.put(".harness/index.json", "[]")
+        self.assertIn("belongs to another tool", self.cli("setup", code=2))
 
     def test_many_project_instructions_can_opt_into_integration(self):
         for number in range(20):
@@ -171,7 +191,8 @@ class HarnessTest(unittest.TestCase):
                   {"checks": {"unit": {"cmd": "make"}}}, {"checks": {"unit": {"cmd": "make", "cwd": "."}}, "gates": [{"id": "a"}]}]
         ours = [{}, {"gates": {"test": ["unit"]}}, {"schema": 1, "verification": {"runners": {}}}, {"schema": 1, "entry_limits": {}},
                 {"schema": 1, "checks": {"unit": {"argv": ["make"]}}, "gates": {"test": ["unit"]}},
-                {"checks": {"unit": {"cwd": "."}}}, {"checks": {}, "discovery": "auto"}]
+                {"checks": {"unit": {"cwd": "."}}}, {"checks": {}, "discovery": "auto"},
+                {"verification": {"runners": {"unit tests": {"argv": ["make"]}}}, "gates": {"test": ["unit tests"]}}]
         broken = [{"checks": {}, "gates": []}, {"discovery": "auto", "gates": []}, {"packages": {}, "gates": []}]
         for profile in native:
             self.put(".harness/profile.json", json.dumps(profile))

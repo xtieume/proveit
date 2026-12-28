@@ -32,13 +32,16 @@ def native_profile(root, profile):
                 isinstance(check, dict) and ("argv" in check or check.keys() <= {"cwd", "timeout"})
                 for check in checks.values()))):
         return False
-    gates = profile.get("gates", {})
+    gates, verification = profile.get("gates", {}), profile.get("verification")
+    runners = verification.get("runners") if isinstance(verification, dict) else None
+    runners = runners if isinstance(runners, dict) else {}
     if "checks" in profile or not isinstance(gates, dict) or any(
-            not isinstance(names, list) or any(not isinstance(name, str) or " " in name for name in names)
+            not isinstance(names, list) or any(
+                not isinstance(name, str) or " " in name and name not in runners for name in names)
             for names in gates.values()):
         return True                              # Commands or objects where ours names a check.
     # Other harnesses use this key too, so it settles nothing before the shapes above.
-    return not isinstance(profile.get("verification"), dict) and bool(profile.keys() - OWN_KEYS)
+    return not isinstance(verification, dict) and bool(profile.keys() - OWN_KEYS)
 
 
 OWN_INSTRUCTIONS = 20
@@ -53,13 +56,13 @@ def rich_instructions(root):
         for kind, pattern in (("rules", "*.md"), ("skills", "*/SKILL.md")):
             folder = root / host / kind
             if folder.is_dir() and not folder.is_symlink() and not folder.parent.is_symlink():
-                own.update(path.stem if kind == "rules" else path.parent.name for path in folder.glob(pattern)
+                own.update((kind, path.stem if kind == "rules" else path.parent.name) for path in folder.glob(pattern)
                            if not path.is_symlink() and not path.parent.is_symlink())
     if len(own) < OWN_INSTRUCTIONS:
         return False
     # Names Proveit generates do not count: they may be left over from an earlier install.
     roles = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))["TEMPLATES"]
-    return len(own - roles.keys()) >= OWN_INSTRUCTIONS
+    return sum(name not in roles for _, name in own) >= OWN_INSTRUCTIONS
 
 
 def profile_path_for(root):

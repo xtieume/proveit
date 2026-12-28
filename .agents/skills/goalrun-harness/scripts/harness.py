@@ -339,6 +339,8 @@ def read_index(path):
     if not path.exists():
         return {}
     old = json.loads(path.read_bytes())
+    if not isinstance(old, dict):
+        raise ValueError(f"{path} belongs to another tool; preserve and reconcile")
     stamp = old.pop("generated_sha256", None)
     if old.get("schema") != 1 or stamp != digest(encode(old)):
         raise ValueError(f"manual changes or incompatible index: {path}; preserve and reconcile")
@@ -569,7 +571,7 @@ def prepare_profile(root, old, changes, platform):
             entry = local(root, name)
             lines = len(entry.read_text(encoding="utf8").splitlines()) if entry.is_file() else 0
             profile["entry_limits"][name] = max(200, lines)
-    checks = profile["checks"]
+    checks = profile.setdefault("checks", {})
     generated = {}
     for name, signature in old.get("generated_checks", {}).items():
         if name in checks and digest(encode(checks[name])) == signature:
@@ -944,7 +946,10 @@ def completion_report(root):
     item("generic_overview", bool(overview_path) and overview_path in index.get("scaffolds", {}),
          "00-project-overview is still the shipped frame; rewrite it for this project")
     if test_checks:
-        targets = [["gates.py", "test"], ["harness", "gate", "test"]]
+        targets = [["gates.py", "test"]]
+        # Only a launcher Proveit installed: a project can have its own scripts/harness.
+        targets += [[name, "gate", "test"] for name in index.get("managed", {})
+                    if name in ("scripts/harness", ".harness/harness", ".harness/proveit/harness")]
         for name in test_checks:
             check = definition(name)
             if isinstance(check, dict) and check.get("argv"):
