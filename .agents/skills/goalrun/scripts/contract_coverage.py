@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import random
 import signal
+import tempfile
 import subprocess
 
 
@@ -64,7 +65,13 @@ def checker_paths(root, pinned):
 
 
 def run_checker(checker, root, traces, timeout=120, *, workspace_fd=None):
-    with subprocess.Popen(checker, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    with tempfile.TemporaryDirectory() as cache:
+        return _invoke_checker(checker, root, traces, timeout, workspace_fd, cache)
+
+
+def _invoke_checker(checker, root, traces, timeout, workspace_fd, cache):
+    env = dict(os.environ, PYTHONPYCACHEPREFIX=cache, PYTHONDONTWRITEBYTECODE="1")
+    with subprocess.Popen(checker, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True, start_new_session=True,
                           pass_fds=(workspace_fd,) if workspace_fd is not None else ()) as process:
         try:
