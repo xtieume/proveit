@@ -5,10 +5,12 @@ intent. Price is 100 cents. The deterministic clock advances only on tick.
 A hold expires after two ticks. Payment retries reuse the same intent.
 
 - Hold succeeds once per customer when the room is free. Pay starts a pending
-  intent for a held order. Retry succeeds only while that intent is pending.
+  intent for a held order. Retry succeeds exactly while that intent is pending,
+  even after cancellation, expiry or transfer of the room to the other customer.
 - A success callback for a pending intent captures 100 cents exactly once.
   It confirms an active hold. If the order was canceled or expired, it queues
-  a refund and never takes back the room. A callback before pay is rejected.
+  a refund and never takes back the room. Both success and refund callbacks before pay
+  are rejected and leave state and balances unchanged.
 - Cancel releases a held or confirmed room. A cancellation of a captured order
   queues a refund. An expiry releases the hold and preserves a pending intent.
 - A refund callback completes a queued refund once. Premature and duplicate
