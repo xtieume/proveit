@@ -10,6 +10,7 @@
     "docs/install.md",
     "docs/contributing.md",
     "docs/runs-and-reports.md",
+    "docs/media/**",
     ".harness/features/F-0002/**",
     "docs/specs/F-0002/**"
   ],
@@ -17,7 +18,7 @@
   "dependencies": [],
   "id": "F-0002",
   "required_checks": [],
-  "revision": 1,
+  "revision": 2,
   "risk": "low",
   "spec": "docs/specs/F-0002/spec.md"
 }
