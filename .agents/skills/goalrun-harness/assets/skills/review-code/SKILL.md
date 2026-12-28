@@ -1,8 +1,8 @@
 ---
 name: review-code
-description: Review the exact change before pushing.
+description: Use when asked to review a diff, branch or commit, or before pushing a change.
 ---
-# Review the exact change before pushing
+# Review the change before pushing
 
 ## Inputs
 

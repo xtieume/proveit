@@ -1,8 +1,8 @@
 ---
 name: verify-feature
-description: Verify a feature against current evidence.
+description: Use when asked to verify a feature, check that it is done, or collect test evidence before review or delivery.
 ---
-# Verify a feature against current evidence
+# Verify a feature against evidence
 
 ## Inputs
 

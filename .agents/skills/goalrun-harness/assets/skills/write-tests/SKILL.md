@@ -1,8 +1,8 @@
 ---
 name: write-tests
-description: Turn changed requirements into executable regression tests.
+description: Use when asked to add or update tests for a requirement, bug fix or changed behavior.
 ---
-# Turn changed requirements into executable regression tests
+# Write regression tests
 
 ## Inputs
 

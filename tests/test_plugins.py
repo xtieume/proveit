@@ -66,7 +66,7 @@ class PluginTests(unittest.TestCase):
     def test_skill_descriptions_state_when_to_use(self):
         # Hosts truncate descriptions in skill listings, so the trigger must come first.
         bad = {}
-        for path in sorted((ROOT / '.agents/skills').glob('*/SKILL.md')):
+        for path in sorted((ROOT / '.agents/skills').rglob('SKILL.md')):
             lines = path.read_text(encoding='utf-8').splitlines()
             description = next((l[len('description: '):] for l in lines if l.startswith('description: ')), '')
             if not description.startswith('Use when') or len(description) > 1024:

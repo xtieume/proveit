@@ -1,8 +1,8 @@
 ---
 name: plan-feature
-description: Plan a feature or maintenance change.
+description: Use when asked to plan a feature, refactor or maintenance change, or to break a spec into implementation steps.
 ---
-# Plan a feature or maintenance change
+# Plan a change
 
 ## Inputs
 

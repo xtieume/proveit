@@ -1,8 +1,8 @@
 ---
 name: maintain-harness
-description: Refresh project automation after toolchain or workflow changes.
+description: Use when build tools, manifests, project rules, skills or hooks change, or when harness sync reports drift.
 ---
-# Refresh project automation after toolchain or workflow changes
+# Maintain project automation
 
 ## Inputs
 

@@ -1,8 +1,8 @@
 ---
 name: monitor-ci
-description: Check automated results and review on an open request.
+description: Use when asked to check CI status, pending checks, review threads or merge readiness of an open PR or MR.
 ---
-# Check automated results and review on an open request
+# Monitor checks and review
 
 ## Inputs
 

@@ -1,8 +1,8 @@
 ---
 name: define-feature
-description: Use for defining or revising a feature spec and preparing its verification run.
+description: Use when asked to write or revise a feature spec, requirements or acceptance criteria before implementation.
 ---
-# Use for defining or revising a feature spec and preparing its verification run
+# Define or revise a feature spec
 
 ## Inputs
 

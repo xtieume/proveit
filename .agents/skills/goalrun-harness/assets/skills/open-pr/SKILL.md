@@ -1,8 +1,8 @@
 ---
 name: open-pr
-description: Open or update a GitHub pull request or GitLab merge request.
+description: Use when asked to push a branch, or to open or update a GitHub pull request or GitLab merge request.
 ---
-# Open or update a GitHub pull request or GitLab merge request
+# Open or update a PR or MR
 
 ## Inputs
 

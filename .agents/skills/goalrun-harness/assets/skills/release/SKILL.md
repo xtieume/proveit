@@ -1,8 +1,8 @@
 ---
 name: release
-description: Prepare an explicitly authorized release.
+description: Use when the user explicitly asks to prepare, publish or roll back a release.
 ---
-# Prepare an explicitly authorized release
+# Prepare an authorized release
 
 ## Inputs
 
