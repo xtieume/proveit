@@ -43,7 +43,7 @@ Compare feature.json, requirements.md and history.md against the spec. Resolve m
 
 Read verification.adapter and its script. For a custom verifier follow its initialization, ownership and evidence rules instead of the following Goalrun commands. Preserve the same feature revision and proof requirements.
 
-Read goalrun in .harness/profile.json. Use its repo at the exact commit in a separate clean checkout. Run python3 -I .harness/tools/policy.py goalrun CHECKOUT. Stop on mismatch. Use the returned directory as the installed skill. For the default adapter locate the installed Goalrun skill's scripts/goalrun.py with named-run support. Use an absolute path. Read its references/run-context.md. Run from the repository root in a POSIX shell (WSL on Windows). Substitute the real ID and revision from feature.json. Never invent a run by selecting the newest directory.
+Read packages.goalrun in .harness/profile.json. Use its repo at the exact commit in a separate clean checkout. Run python3 -I .harness/tools/policy.py goalrun CHECKOUT. Stop on mismatch. Use the returned directory as the installed skill. For the default adapter locate the installed Goalrun skill's scripts/goalrun.py with named-run support. Use an absolute path. Read its references/run-context.md. Run from the repository root in a POSIX shell (WSL on Windows). Substitute the real ID and revision from feature.json. Never invent a run by selecting the newest directory.
 
 ```sh
 export GOALRUN="/absolute/path/to/goalrun/scripts/goalrun.py"

@@ -34,36 +34,45 @@
       ".gitlab-ci.yml"
     ]
   },
-  "code_review_expert": {
-    "commit": "08b6572ef108f22d4e8a3ecf9182a4bbef097744",
-    "path": "skills/code-review-expert",
-    "repo": "https://github.com/sanyuan0704/sanyuan-skills.git",
-    "version": "08b6572ef108f22d4e8a3ecf9182a4bbef097744"
-  },
   "dependencies": {},
   "discovery": "auto",
+  "discovery_ignore": [],
   "entry_limits": {},
   "evidence": {
     "required": [
       "revision",
       "command",
       "result"
-    ]
+    ],
+    "ui": {
+      "argv": [],
+      "baseline_dir": "",
+      "screens": [],
+      "timeout": 120
+    }
   },
   "gates": {},
-  "goalrun": {
-    "commit": "ca0ec8afe68bfb38621d7c9f67e61c217d7c34c0",
-    "path": ".agents/skills/goalrun",
-    "plugin_glob": ".codex/plugins/cache/*/proveit/{version}/.agents/skills/goalrun/scripts/goalrun.py",
-    "repo": "https://github.com/xtieume/proveit.git",
-    "scripts_sha256": "5a3a9c960444000385b6e97cc498ae01839d361ad7cf7594b2a90a45ad0182b3",
-    "version": "2.1.5"
-  },
   "guard": {
     "protected_files": [
       ".harness/profile.json",
       "scripts/harness"
     ]
+  },
+  "packages": {
+    "code_review_expert": {
+      "commit": "08b6572ef108f22d4e8a3ecf9182a4bbef097744",
+      "path": "skills/code-review-expert",
+      "repo": "https://github.com/sanyuan0704/sanyuan-skills.git",
+      "version": "08b6572ef108f22d4e8a3ecf9182a4bbef097744"
+    },
+    "goalrun": {
+      "commit": "ca0ec8afe68bfb38621d7c9f67e61c217d7c34c0",
+      "path": ".agents/skills/goalrun",
+      "plugin_glob": ".codex/plugins/cache/*/proveit/{version}/.agents/skills/goalrun/scripts/goalrun.py",
+      "repo": "https://github.com/xtieume/proveit.git",
+      "scripts_sha256": "5a3a9c960444000385b6e97cc498ae01839d361ad7cf7594b2a90a45ad0182b3",
+      "version": "2.1.5"
+    }
   },
   "product_paths": [],
   "project": {

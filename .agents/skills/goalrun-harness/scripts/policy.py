@@ -1,13 +1,28 @@
 """Defaults and structural checks for opt-in project profiles."""
+from copy import deepcopy
 import json
 import re
 import hashlib
 from pathlib import Path
 
 DEFAULTS = {
-    "goalrun": {"scripts_sha256": "5a3a9c960444000385b6e97cc498ae01839d361ad7cf7594b2a90a45ad0182b3", "version": "2.1.5", "repo": "https://github.com/xtieume/proveit.git", "path": ".agents/skills/goalrun", "commit": "ca0ec8afe68bfb38621d7c9f67e61c217d7c34c0", "plugin_glob": ".codex/plugins/cache/*/proveit/{version}/.agents/skills/goalrun/scripts/goalrun.py"},
-    "code_review_expert": {"repo": "https://github.com/sanyuan0704/sanyuan-skills.git", "path": "skills/code-review-expert", "commit": "08b6572ef108f22d4e8a3ecf9182a4bbef097744", "version": "08b6572ef108f22d4e8a3ecf9182a4bbef097744"},
-    "schema": 2, "discovery": "auto",
+    "packages": {
+        "goalrun": {
+            "scripts_sha256": "5a3a9c960444000385b6e97cc498ae01839d361ad7cf7594b2a90a45ad0182b3",
+            "version": "2.1.5",
+            "repo": "https://github.com/xtieume/proveit.git",
+            "path": ".agents/skills/goalrun",
+            "commit": "ca0ec8afe68bfb38621d7c9f67e61c217d7c34c0",
+            "plugin_glob": ".codex/plugins/cache/*/proveit/{version}/.agents/skills/goalrun/scripts/goalrun.py"
+        },
+        "code_review_expert": {
+            "repo": "https://github.com/sanyuan0704/sanyuan-skills.git",
+            "path": "skills/code-review-expert",
+            "commit": "08b6572ef108f22d4e8a3ecf9182a4bbef097744",
+            "version": "08b6572ef108f22d4e8a3ecf9182a4bbef097744"
+        }
+    },
+    "schema": 2, "discovery": "auto", "discovery_ignore": [],
     "project": {"name": "", "components": []},
     "branches": {"base": "main", "protected": ["main"]},
     "product_paths": [],
@@ -16,7 +31,10 @@ DEFAULTS = {
     "tests": {"roots": ["tests"]},
     "checks": {},
     "verification": {"adapter": ".harness/verify.sh"},
-    "evidence": {"required": ["revision", "command", "result"]},
+    "evidence": {
+        "required": ["revision", "command", "result"],
+        "ui": {"argv": [], "screens": [], "timeout": 120, "baseline_dir": ""},
+    },
     "review": {"required": True},
     "gates": {},
     "ci_areas": {"always": [".harness/**", "scripts/harness", ".github/workflows/**", ".gitlab-ci.yml"]},
@@ -41,6 +59,8 @@ def shape(value):
 def schema():
     result = shape(DEFAULTS)
     result["properties"]["schema"]["const"] = 2
+    result["properties"]["discovery_ignore"]["items"]["pattern"] = r"\S"
+    result["properties"]["evidence"]["properties"]["ui"]["properties"]["timeout"]["minimum"] = 1
     check = shape({"argv": [], "cwd": ".", "timeout": 300})
     check["properties"]["timeout"]["minimum"] = 1
     check["properties"]["argv"]["minItems"] = 1
@@ -76,17 +96,41 @@ def validate(value, rule, label):
 def prepare(profile, platform, modules, old):
     if profile.get("schema") not in (1, 2):
         raise ValueError("unsupported profile schema")
+    profile = deepcopy(profile)
+    packages = profile.setdefault("packages", {})
+    if not isinstance(packages, dict):
+        raise ValueError("profile.packages: expected object")
     if profile["schema"] == 1:
-        profile = {**DEFAULTS, **profile, "schema": 2}
-    for name in ("goalrun", "code_review_expert"):
-        pin = profile.setdefault(name, DEFAULTS[name].copy())
-        if name == "code_review_expert" and isinstance(pin, dict):
+        profile = {**deepcopy(DEFAULTS), **profile, "schema": 2}
+    for name, default in DEFAULTS["packages"].items():
+        if name in profile:
+            if name in packages and packages[name] != profile[name]:
+                raise ValueError(f"conflicting {name} and packages.{name}")
+            packages[name] = profile.pop(name)
+        pin = packages.setdefault(name, default.copy())
+        if not isinstance(pin, dict):
+            raise ValueError(f"profile.packages.{name}: expected object")
+        if name == "code_review_expert":
             pin.setdefault("version", pin.get("commit"))
-    if isinstance(profile["goalrun"], dict) and profile["goalrun"].get("commit") == DEFAULTS["goalrun"]["commit"]:
-        profile["goalrun"].setdefault("scripts_sha256", DEFAULTS["goalrun"]["scripts_sha256"])
+        elif "scripts_sha256" not in pin:
+            if pin.get("commit") == default["commit"]:
+                pin["scripts_sha256"] = default["scripts_sha256"]
+            elif pin.get("commit") == "fee3b7cb5291e1c8cbd56ee88417ca0ad012ae4e":
+                # Existing 2.1.2 projects retain the digest of their pinned scripts.
+                pin["scripts_sha256"] = "7e3335d2778d061b0d955bec5a36c9e42546b39fc27601c29af0e1fb1a2d8b9d"
+    profile.setdefault("discovery_ignore", [])
+    evidence = profile.get("evidence")
+    if isinstance(evidence, dict):
+        ui = evidence.setdefault("ui", {})
+        if isinstance(ui, dict):
+            evidence["ui"] = {**deepcopy(DEFAULTS["evidence"]["ui"]), **ui}
     validate(profile, schema(), "profile")
-    for name in ("goalrun", "code_review_expert"):
-        pin = profile[name]
+    if any(not pattern.strip() for pattern in profile["discovery_ignore"]):
+        raise ValueError("profile.discovery_ignore: empty pattern")
+    if not re.fullmatch("[0-9a-f]{64}", packages["goalrun"]["scripts_sha256"]):
+        raise ValueError("invalid packages.goalrun.scripts_sha256")
+    for name in DEFAULTS["packages"]:
+        pin = packages[name]
         path = Path(pin["path"])
         if (not re.fullmatch("[0-9a-f]{40}", pin["commit"]) or not pin["version"].strip()
                 or not pin["repo"].strip() or path.is_absolute() or ".." in path.parts or not path.parts):
@@ -129,7 +173,7 @@ def prepare(profile, platform, modules, old):
 def verify_checkout(name, checkout):
     """Check a local dependency without executing its code or fetching a remote."""
     import subprocess
-    pin = json.loads(Path(".harness/profile.json").read_bytes())[name]
+    pin = json.loads(Path(".harness/profile.json").read_bytes())["packages"][name]
     root = Path(checkout).resolve(strict=True)
 
     def git(*args):
@@ -148,7 +192,7 @@ def verify_checkout(name, checkout):
 
 
 def check_engine(filename):
-    pin = json.loads(Path(".harness/profile.json").read_bytes())["goalrun"]
+    pin = json.loads(Path(".harness/profile.json").read_bytes())["packages"]["goalrun"]
     engine = Path(filename).resolve(strict=True)
     digest = hashlib.sha256()
     for script in sorted(engine.parent.glob("*.py")):

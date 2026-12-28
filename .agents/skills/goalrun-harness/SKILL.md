@@ -157,6 +157,13 @@ start a new merge request pipeline. Require the description job in merge setting
 
 ## Project-owned profile
 
+Keep tool sources in packages.goalrun and packages.code_review_expert.
+Migrate matching legacy top-level pins once. Stop on conflicting pins.
+Preserve additional packages and local notes. For an intentional upgrade,
+check the repository, version, commit and path together. Recompute the
+Goalrun scripts_sha256 from the verified checkout using the canonical
+script ordering and line endings in policy.py. Repeat full verification.
+
 Initialize .harness/profile.json even in an empty project. With discovery set
 to auto, sync refreshes generated checks and keeps edited commands. Profiles
 without this opt-in stay untouched. Add project-specific commands as named

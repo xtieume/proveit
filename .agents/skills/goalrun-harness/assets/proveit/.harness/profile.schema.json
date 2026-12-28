@@ -117,29 +117,6 @@
       ],
       "type": "object"
     },
-    "code_review_expert": {
-      "properties": {
-        "commit": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "repo": {
-          "type": "string"
-        },
-        "version": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "repo",
-        "path",
-        "commit",
-        "version"
-      ],
-      "type": "object"
-    },
     "dependencies": {
       "additionalProperties": {
         "items": {
@@ -154,6 +131,13 @@
     "discovery": {
       "type": "string"
     },
+    "discovery_ignore": {
+      "items": {
+        "pattern": "\\S",
+        "type": "string"
+      },
+      "type": "array"
+    },
     "entry_limits": {
       "properties": {},
       "required": [],
@@ -166,10 +150,41 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "ui": {
+          "properties": {
+            "argv": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "baseline_dir": {
+              "type": "string"
+            },
+            "screens": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "timeout": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "argv",
+            "screens",
+            "timeout",
+            "baseline_dir"
+          ],
+          "type": "object"
         }
       },
       "required": [
-        "required"
+        "required",
+        "ui"
       ],
       "type": "object"
     },
@@ -184,37 +199,6 @@
       "required": [],
       "type": "object"
     },
-    "goalrun": {
-      "properties": {
-        "commit": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "plugin_glob": {
-          "type": "string"
-        },
-        "repo": {
-          "type": "string"
-        },
-        "scripts_sha256": {
-          "type": "string"
-        },
-        "version": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "scripts_sha256",
-        "version",
-        "repo",
-        "path",
-        "commit",
-        "plugin_glob"
-      ],
-      "type": "object"
-    },
     "guard": {
       "properties": {
         "protected_files": {
@@ -226,6 +210,69 @@
       },
       "required": [
         "protected_files"
+      ],
+      "type": "object"
+    },
+    "packages": {
+      "properties": {
+        "code_review_expert": {
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo",
+            "path",
+            "commit",
+            "version"
+          ],
+          "type": "object"
+        },
+        "goalrun": {
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "plugin_glob": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "scripts_sha256": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "scripts_sha256",
+            "version",
+            "repo",
+            "path",
+            "commit",
+            "plugin_glob"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "goalrun",
+        "code_review_expert"
       ],
       "type": "object"
     },
@@ -330,10 +377,10 @@
     }
   },
   "required": [
-    "goalrun",
-    "code_review_expert",
+    "packages",
     "schema",
     "discovery",
+    "discovery_ignore",
     "project",
     "branches",
     "product_paths",
