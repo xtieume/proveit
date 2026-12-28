@@ -315,8 +315,9 @@ def detect(root):
 
 
 def launcher_name(root):
-    fallback = ".harness/harness"
-    return fallback if (root / "scripts/harness").is_dir() or (root / fallback).is_file() else "scripts/harness"
+    fallback, index = ".harness/harness", root / ".harness/index.json"
+    managed = json.loads(index.read_bytes()).get("managed", {}) if index.is_file() else {}
+    return fallback if (root / "scripts/harness").is_dir() or fallback in managed else "scripts/harness"
 
 
 def launcher_text(raw, name):
@@ -325,8 +326,8 @@ def launcher_text(raw, name):
     return re.sub(rb"(?:[.]/)?scripts/harness(?![.a-zA-Z0-9_/])", ("./" + name).encode(), raw)
 
 
-def ignore_runs(root, changes, patterns):
-    path = local(root, ".gitignore")
+def ignore_runs(root, changes, patterns, folder="."):
+    path = local(root, f"{folder}/.gitignore")
     raw = path.read_bytes() if path.exists() else b""
     missing = [pattern.encode() for pattern in patterns if pattern.encode() not in raw.splitlines()]
     if missing:
@@ -338,18 +339,20 @@ def read_index(path):
     if not path.exists():
         return {}
     old = json.loads(path.read_bytes())
+    if not isinstance(old, dict):
+        raise ValueError(f"{path} belongs to another tool; preserve and reconcile")
     stamp = old.pop("generated_sha256", None)
     if old.get("schema") != 1 or stamp != digest(encode(old)):
         raise ValueError(f"manual changes or incompatible index: {path}; preserve and reconcile")
     return old
 
 
-def executable_attributes(root, args, changes, names):
-    attributes = local(root, ".gitattributes")
+def executable_attributes(root, args, changes, names, folder="."):
+    attributes = local(root, f"{folder}/.gitattributes")
     original = attributes.read_bytes() if attributes.exists() else b""
     content = original
     for name in names:
-        path = local(root, name)
+        path = local(root, f"{folder}/{name}")
         data = changes[path] if path in changes else path.read_bytes()
         # Outside Git, check mode compares portable content. Setup still
         # repairs executable bytes, and Git checkouts must be runnable.
@@ -408,7 +411,7 @@ def reconcile_coexist(root, args, profile_path):
     launcher_path = local(root, launcher)
     if launcher_path not in changes and not os.access(launcher_path, os.X_OK):
         raise ValueError(f"restore executable permissions: {launcher}")
-    executable_attributes(root, args, changes, (launcher,))
+    executable_attributes(root, args, changes, ("harness",), folder)
 
     policy = runpy.run_path(str(source.with_name("policy.py")))
     if profile_path.exists():
@@ -441,7 +444,7 @@ def reconcile_coexist(root, args, profile_path):
     mapping["generated_sha256"] = digest(encode(mapping))
     if not dest.exists() or digest(dest.read_bytes()) != digest(encode(mapping)):
         changes[dest] = encode(mapping)
-    ignore_runs(root, changes, [f"/{folder}/gate-runs.json"])
+    ignore_runs(root, changes, ["/gate-runs.json"], folder)
     if dest in changes:
         changes[dest] = changes.pop(dest)
     return write_changes(root, args, changes, mapping)
@@ -514,6 +517,8 @@ def install(root, args, old, changes):
                 if name not in managed and not name.startswith(".harness/tools/"):
                     if name in (".github/workflows/description.yml", ".github/workflows/harness.yml", ".gitlab/proveit.yml"):
                         raise ValueError("workflow name occupied; preserve it and reconcile before init")
+                    if name == launcher and name != "scripts/harness":
+                        raise ValueError(f"scripts/harness and {name} both belong to the project; move one before setup")
                     print("preserve project file", name)
                     continue
                 if digest(current) != managed.get(name):
@@ -558,13 +563,15 @@ def prepare_profile(root, old, changes, platform):
     else:
         if path.relative_to(root).as_posix() in old.get("inputs", {}):
             raise ValueError("missing project profile; restore it before syncing")
-        profile = {"schema": 1, "discovery": "auto", "checks": {}, "entry_limits": {}}
+        profile = {"schema": 1, "discovery": "auto", "checks": {}}
+    if not old and "entry_limits" not in profile:
+        profile["entry_limits"] = {}
         for name in ("AGENTS.md", "CLAUDE.md"):
             # A longer existing file must not block setup. Its current length becomes the limit.
             entry = local(root, name)
             lines = len(entry.read_text(encoding="utf8").splitlines()) if entry.is_file() else 0
             profile["entry_limits"][name] = max(200, lines)
-    checks = profile["checks"]
+    checks = profile.setdefault("checks", {})
     generated = {}
     for name, signature in old.get("generated_checks", {}).items():
         if name in checks and digest(encode(checks[name])) == signature:
@@ -940,6 +947,9 @@ def completion_report(root):
          "00-project-overview is still the shipped frame; rewrite it for this project")
     if test_checks:
         targets = [["gates.py", "test"]]
+        # Only a launcher Proveit installed: a project can have its own scripts/harness.
+        targets += [[name, "gate", "test"] for name in index.get("managed", {})
+                    if name in ("scripts/harness", ".harness/harness", ".harness/proveit/harness")]
         for name in test_checks:
             check = definition(name)
             if isinstance(check, dict) and check.get("argv"):

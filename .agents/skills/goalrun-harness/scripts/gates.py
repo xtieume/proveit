@@ -7,6 +7,7 @@ import json
 import os
 import signal
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -16,29 +17,52 @@ PROFILE = Path(".harness/profile.json")
 COEXIST = Path(".harness/proveit")
 
 
+OWN_KEYS = {"schema", "project", "branches", "gates", "ci_areas", "ci", "release", "guard", "evidence", "review",
+            "entry_limits", "skill_lint", "dependencies", "automation", "completion", "ungated", "discovery_ignore"}
+
+
 def native_profile(root, profile):
-    """True when another harness owns this file: none of our marks, and a shape we cannot read."""
-    if "discovery" in profile or "packages" in profile or isinstance(profile.get("checks"), dict):
-        return False                             # Ours. Report mistakes instead of switching mode.
+    """True when another harness owns this file. Ours needs a mark; a mistake in ours is still reported."""
     index = root / ".harness/index.json"
     if index.is_file() and b'"generated_sha256"' in index.read_bytes():
         return False                             # Installed earlier around a project-written profile.
-    gates = profile.get("gates", {})
-    return ("checks" in profile or not isinstance(gates, dict)
-            or any(not isinstance(names, list) or any(not isinstance(name, str) for name in names)
-                   for names in gates.values()))
+    checks = profile.get("checks")
+    if ("discovery" in profile or "packages" in profile
+            or isinstance(checks, dict) and (not checks or any(
+                isinstance(check, dict) and ("argv" in check or check.keys() <= {"cwd", "timeout"})
+                for check in checks.values()))):
+        return False
+    gates, verification = profile.get("gates", {}), profile.get("verification")
+    runners = verification.get("runners") if isinstance(verification, dict) else None
+    runners = runners if isinstance(runners, dict) else {}
+    if "checks" in profile or not isinstance(gates, dict) or any(
+            not isinstance(names, list) or any(
+                not isinstance(name, str) or " " in name and name not in runners for name in names)
+            for names in gates.values()):
+        return True                              # Commands or objects where ours names a check.
+    # Other harnesses use this key too, so it settles nothing before the shapes above.
+    return not isinstance(verification, dict) and bool(profile.keys() - OWN_KEYS)
 
 
-OWN_INSTRUCTIONS = 20                            # More rules and skills than Proveit itself would add.
+OWN_INSTRUCTIONS = 20
 
 
 def rich_instructions(root):
-    """True before a first setup when the project already maintains many rules and skills."""
+    """True before a first setup when the project already maintains many rules and skills of its own."""
     if any((root / ".harness" / name).exists() for name in ("index.json", "goalrun.json")):
         return False                             # Regular install that lost its profile. Keep reporting it.
-    hosts = [host for host in (".claude", ".agents") if (root / host).is_dir()]
-    return sum(1 for host in hosts for pattern in ("rules/*.md", "skills/*/SKILL.md")
-               for _ in (root / host).glob(pattern)) >= OWN_INSTRUCTIONS
+    own = set()
+    for host in (".claude", ".agents"):
+        for kind, pattern in (("rules", "*.md"), ("skills", "*/SKILL.md")):
+            folder = root / host / kind
+            if folder.is_dir() and not folder.is_symlink() and not folder.parent.is_symlink():
+                own.update((kind, path.stem if kind == "rules" else path.parent.name) for path in folder.glob(pattern)
+                           if not path.is_symlink() and not path.parent.is_symlink())
+    if len(own) < OWN_INSTRUCTIONS:
+        return False
+    # Names Proveit generates do not count: they may be left over from an earlier install.
+    roles = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))["TEMPLATES"]
+    return sum(name not in roles for _, name in own) >= OWN_INSTRUCTIONS
 
 
 def profile_path_for(root):

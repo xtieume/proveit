@@ -222,13 +222,14 @@ for example `{"rules": {"03-testing": "03-project-testing"}, "skills": {"review-
 
 ### A project that already has its own harness
 
-Coexistence activates when `.harness/profile.json` has none of Proveit's marks
-(`discovery`, `packages`, a `checks` object, an earlier Proveit index) and its
-`gates` or `checks` use a shape Proveit cannot read, such as a list of gate
-objects. Invalid Proveit profiles still raise errors.
+Coexistence activates when `.harness/profile.json` exists and has none of
+Proveit's marks: `discovery`, `packages`, a `checks` object that is empty or has
+`argv` entries, `gates` that list check names, `verification`, or an earlier
+Proveit index. `verification` does not count next to a `gates` or `checks` shape
+that Proveit cannot read. A marked profile with a mistake still raises an error.
 
 It also activates on a first setup when the project has no `.harness/profile.json`
-and already keeps 20 or more rules and skills under `.claude` and `.agents`, so
+and already keeps 20 or more rules and skills of its own under `.claude` and `.agents`, so
 setup does not edit each of them. To integrate with those files instead, create
 `.harness/profile.json` with `{"schema": 1, "discovery": "auto", "checks": {}}`
 before setup.
