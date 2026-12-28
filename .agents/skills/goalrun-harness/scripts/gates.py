@@ -1,12 +1,44 @@
 """Execute trusted project checks in profile order, or print their IDs with --plan."""
 import argparse
 from fnmatch import fnmatchcase
+import hashlib
 import json
 import os
 import signal
 from pathlib import Path
 import subprocess
 import sys
+import time
+
+LEDGER = ".harness/gate-runs.json"
+
+
+def gate_signature(check):
+    """Bind a recorded outcome to the exact command and directory it ran."""
+    return hashlib.sha256(json.dumps([check.get("cwd", "."), check.get("argv", [])],
+                                     sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def record_run(name, check, code):
+    """Append a real outcome to the local, gitignored run ledger."""
+    path = Path(LEDGER)
+    try:
+        ledger = json.loads(path.read_bytes()) if path.exists() else {}
+    except ValueError:
+        ledger = {}
+    if not isinstance(ledger, dict):
+        ledger = {}
+    entry = ledger.get(name)
+    signature = gate_signature(check)
+    # A changed command or directory invalidates the earlier record.
+    if not isinstance(entry, dict) or entry.get("sig") != signature:
+        entry = {"sig": signature}
+    entry["pass" if code == 0 else "fail"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    ledger[name] = entry
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_bytes((json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode())
+    temporary.replace(path)
 
 
 def strings(value, label):
@@ -147,9 +179,13 @@ def main():
         if args.plan:
             print(json.dumps([name for name, *_ in commands]))
             return 0
+        checks = profile.get("checks", {})
         for name, argv, cwd, timeout in commands:
             print(f"running {name}", file=sys.stderr)
             code = run_check(argv, cwd, timeout)
+            # Record the real outcome of a plain gate run of a declared check.
+            if not args.extra and isinstance(checks.get(name), dict):
+                record_run(name, checks[name], code)
             if code:
                 return code if code > 0 else 128 - code
         return 0

@@ -1,9 +1,14 @@
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+
+_spec = importlib.util.spec_from_file_location("harness", Path(__file__).with_name("harness.py"))
+harness = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(harness)
 
 
 class HarnessTest(unittest.TestCase):
@@ -613,22 +618,30 @@ class HarnessTest(unittest.TestCase):
         self.cli("sync")
         self.assertIn("untested", self.cli("status", code=2))
 
+    def run_gate(self, stage):
+        return subprocess.run([sys.executable, str(Path(__file__).with_name("gates.py")), stage],
+                              cwd=self.root, capture_output=True, text=True).returncode
+
     def test_status_passes_when_wired_or_waived(self):
         self.cli("init")
-        self.wire_test_gate(["sh", "-c", "exit 0"])
+        # A command that passes or fails by a flag file, so the same command can
+        # produce both the real pass and the deliberate failure status requires.
+        self.wire_test_gate(["sh", "-c", "test -f ran.ok"])
         rule = self.root / ".agents/rules/00-project-overview.md"
         rule.write_text("---\ndescription: Project entry points\n---\n# This project\n\nReal modules here.\n")
         self.put(".github/workflows/test.yml",
                  "jobs:\n  test:\n    steps:\n      - run: python3 -I .harness/tools/gates.py test\n")
         self.cli("sync")
-        # A runnable, unrun test gate is still blocked until attested.
+        # A runnable, unrun test gate is still blocked: self-attestation is gone.
         self.assertIn("no_test_run", self.cli("status", code=2))
-        profile = self.root / ".harness/profile.json"
-        data = json.loads(profile.read_bytes())
-        data["verified"] = ["test"]
-        profile.write_text(json.dumps(data))
-        self.cli("sync")
-        self.cli("status")  # exit 0
+        # A single real pass is not enough; a gate that only ever exits 0 is vacuous.
+        (self.root / "ran.ok").write_text("")
+        self.assertEqual(self.run_gate("test"), 0)
+        self.assertIn("no_test_run", self.cli("status", code=2))
+        # Record a deliberate failure of the same command: now it is proven.
+        (self.root / "ran.ok").unlink()
+        self.assertNotEqual(self.run_gate("test"), 0)
+        self.cli("status")  # exit 0: ledger has both a pass and a fail
         # An empty project is still a valid path when each gap has a stated reason.
         other = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(other, ignore_errors=True))
@@ -645,6 +658,21 @@ class HarnessTest(unittest.TestCase):
                                "status", "--root", str(other)], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("waived", done.stdout)
+
+    def test_ci_runs_test_detects_real_jobs_not_comments(self):
+        targets = ["gates.py test", "go test ./..."]
+        # A commented-out command must not count as a CI test job.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      # - run: go test ./...\n      - run: echo build\n")
+        self.assertFalse(harness.ci_runs_test(self.root, targets))
+        # The project's own test command run directly (not via gates.py) counts.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: go test ./...\n")
+        self.assertTrue(harness.ci_runs_test(self.root, targets))
+        # So does invoking the gate wrapper.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: python3 -I .harness/tools/gates.py test\n")
+        self.assertTrue(harness.ci_runs_test(self.root, targets))
 
     def test_setup_declares_not_complete(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)

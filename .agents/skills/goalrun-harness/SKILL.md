@@ -80,7 +80,11 @@ directory containing multiple unrelated repositories.
 
 - [ ] Read repository instructions, build files and CI. Check whether an
   existing `.harness/profile.json`, launcher or spec already covers the request.
-- [ ] Run `python3 "$HARNESS" init --root .` once. On subsequent tasks, run
+- [ ] Run `python3 "$HARNESS" init --root .` once. `$HARNESS` is this skill's
+  `scripts/harness.py`; after `init` it is mirrored into the project at
+  `.harness/tools/harness.py`, so `python3 -I .harness/tools/harness.py <cmd>`
+  is an equivalent way to run the same command (likewise `gates.py`). On
+  subsequent tasks, run
   `python3 "$HARNESS" sync --root . --check` before edits and before delivery.
   Exit 0 means current, 1 means pending writes, 2 means conflict or input error.
   For 1, run `sync` without `--check` in the authorized workspace and inspect
@@ -137,6 +141,16 @@ Treat missing sources, conflicting package managers, missing tools or services
 as preparation gaps. Do not substitute a passing example for missing product
 tests. Bind service tests to isolated resources within the granted scope.
 
+While `profile.discovery` is `"auto"` (the default), every `sync` re-seeds a
+guessed check and `test` gate from any recognized manifest, so a check you
+delete comes back. Once you have taken over the wiring by hand — especially for
+a stack discovery guessed wrong, or a project that honestly has no tests — set
+`"discovery": "manual"` (any non-`"auto"` value) so `sync` freezes `checks` and
+`gates` to exactly what you wrote and discovery stays a read-only hint. To leave
+the `test` gate unused, **remove** the `"test"` key from `gates` entirely; an
+empty list (`"test": []`) is rejected (`test: empty or unknown checks`) and
+aborts the sync.
+
 ## Read the project and write its commands
 
 You are the one who understands the project; the scripts only scaffold and
@@ -167,12 +181,15 @@ from it, citing a file for every conclusion:
   `00-project-overview` with this project's real entry points and modules.
   Do not create rules or skills just to reach a count.
 - [ ] **Confirm it is real.** Run the test, build and lint commands you wrote.
-  Observe a real pass and a deliberate failure before trusting the test gate.
-  Where a toolchain, device, database or secret is missing, say so with the
-  reason instead of claiming a result. After you have run the `test` gate for
-  real this way, record it by adding `"test"` to a `"verified"` list in the
-  profile, for example `"verified": ["test"]`. A command that merely exists or
-  exits zero without exercising anything is not a run.
+  You cannot self-attest this: run the `test` gate through `gates.py` itself,
+  which records each real outcome to the gitignored `.harness/gate-runs.json`
+  ledger. The gate counts as proven only once the ledger holds **both** a real
+  pass **and** a deliberate failure of the *same* command (break the code or a
+  fixture, run the gate red, then restore it and run it green). A command that
+  only ever exits zero cannot fail on purpose, so it can never be proven — which
+  is the point: it was never a real test. Changing the command or its directory
+  invalidates the record. Where a toolchain, device, database or secret is
+  missing, say so with the reason instead of claiming a result.
 
 The profile keys you edit here are plain JSON: each check is
 `"<name>": {"cwd": ".", "argv": ["./gradlew", ":app:testDebugUnitTest"], "timeout": 600}`
@@ -188,23 +205,37 @@ for example `{"rules": {"03-testing": "03-project-testing"}, "skills": {"review-
 
 `setup` only scaffolds; a clean generator exit is **not** a finished harness.
 Run `python3 "$HARNESS" status --root .` (also `python3 -I .harness/tools/harness.py status`)
-to list everything still missing at once. It exits non-zero while any hold:
+to list everything still missing at once. `status` reads the generated
+`.harness/index.json`, so after editing a rule, the overview or the profile run
+`sync` first — an edit to `00-project-overview` only clears `generic_overview`
+once `sync` has refreshed the index. It exits non-zero while any hold:
 
 - `no_tests`: no check is in the `test` gate and no reason is recorded.
 - `untested`: a declared gated check cannot run (missing directory, or `argv[0]`
   resolves to neither a file in its `cwd` nor a program on `PATH`).
-- `no_test_run`: the `test` gate is runnable but not yet recorded as run for
-  real in `profile.verified`. `status` checks that a command *can* run, not that
-  it tested anything, so you must run it (real pass and deliberate failure) and
-  record it, or state why not.
+- `no_test_run`: the `test` gate is runnable but the ledger
+  (`.harness/gate-runs.json`) does not yet hold both a real pass and a deliberate
+  failure of its current command. `status` only reads that ledger; it cannot see
+  whether a command exercises anything, so run the gate both red and green
+  through `gates.py`, or state why not. If the sandbox cannot run the real gate
+  at all (a pinned dependency it may not fetch, a device it does not have), keep
+  the gate as the genuine command that CI runs and waive `no_test_run` with that
+  reason — do not weaken the gate (for example baking in `--offline`) just to
+  make it exit here. Limits worth knowing: the ledger proves a
+  command *ran and could both pass and fail*, not that its assertions are
+  meaningful; it is local and gitignored, so a fresh checkout starts unproven;
+  and it keeps only the latest pass and fail per check.
 - `generic_overview`: `00-project-overview` is still the shipped frame rather
   than this project.
-- `no_ci_test`: no CI file under `.github/workflows/` (or `.gitlab-ci.yml` /
-  `.gitlab/proveit.yml`) runs `gates.py test`, and no reason is recorded.
+- `no_ci_test` (only once the `test` gate has a check): no CI file under `.github/workflows/` (or `.gitlab-ci.yml` /
+  `.gitlab/proveit.yml`) runs the `test` gate or the project's own test command,
+  and no reason is recorded. Either `gates.py test` or the raw command (for
+  example `go test ./...`) counts; a commented-out line does not.
 
-For a genuine exception (an empty project, or a toolchain you cannot install
-here), record the reason under `completion` in the profile, for example
-`"completion": {"no_tests": "no runnable tests yet; scaffold only"}` with keys
+For a genuine exception (an empty project, a project that has product code but
+no tests yet, or a toolchain you cannot install here), record the reason under
+`completion` in the profile, for example
+`"completion": {"no_test_run": "product code only; no test files yet, so the gate cannot be driven red"}` with keys
 `no_tests`, `untested`, `no_test_run`, `generic_overview` or `no_ci_test`. A
 waived item is reported as waived, not silently passed. Resolve or waive every
 item before you report setup complete.

@@ -461,7 +461,7 @@ def reconcile(root, args):
     if args.action == "setup":
         ignore = local(root, ".gitignore")
         raw = ignore.read_bytes() if ignore.exists() else b""
-        missing = [pattern for pattern in (b".testcases/runs/", b".testcases/goalrun.lock")
+        missing = [pattern for pattern in (b".testcases/runs/", b".testcases/goalrun.lock", b".harness/gate-runs.json")
                    if pattern not in raw.splitlines()]
         if missing:
             line = b"\r\n" if b"\r\n" in raw else b"\n"
@@ -666,6 +666,12 @@ def resolvable(root, check):
     return shutil.which(program) is not None
 
 
+def gate_signature(check):
+    """Must match gates.py: bind a recorded outcome to its command and directory."""
+    return hashlib.sha256(json.dumps([check.get("cwd", "."), check.get("argv", [])],
+                                     sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
 def completion_report(root):
     """Mechanical readiness audit. Each blocker is waivable with a stated reason."""
     index = json.loads((root / ".harness/index.json").read_bytes())
@@ -676,9 +682,15 @@ def completion_report(root):
         raise ValueError("profile.completion must map item names to non-empty reasons")
     checks = profile.get("checks", {}) if isinstance(profile.get("checks"), dict) else {}
     gates = profile.get("gates", {}) if isinstance(profile.get("gates"), dict) else {}
-    verified = profile.get("verified", [])
-    if not isinstance(verified, list) or any(not isinstance(v, str) for v in verified):
-        raise ValueError("profile.verified must be a list of gate names you ran for real")
+    test_checks = gates.get("test") if isinstance(gates.get("test"), list) else []
+    ledger = {}
+    ledger_path = root / ".harness/gate-runs.json"
+    if ledger_path.is_file():
+        try:
+            loaded = json.loads(ledger_path.read_bytes())
+            ledger = loaded if isinstance(loaded, dict) else {}
+        except ValueError:
+            ledger = {}
     blockers, waived = [], []
 
     def item(key, failed, message):
@@ -687,33 +699,59 @@ def completion_report(root):
         (waived.append(f"{key}: {waivers[key]} [{message}]") if key in waivers
          else blockers.append(f"{key}: {message}"))
 
-    item("no_tests", not gates.get("test"),
+    def proven(name):
+        # A real pass and a deliberate failure of the exact current command.
+        check = checks.get(name)
+        entry = ledger.get(name)
+        return (isinstance(check, dict) and isinstance(entry, dict)
+                and entry.get("sig") == gate_signature(check)
+                and entry.get("pass") and entry.get("fail"))
+
+    item("no_tests", not test_checks,
          "no check in the test gate; wire a test command traced to the project or record a reason")
     broken = sorted(name for stage in gates.values() if isinstance(stage, list)
                     for name in stage if name in checks and not resolvable(root, checks[name]))
     item("untested", bool(broken), "gated checks cannot run as declared: " + ", ".join(broken))
-    # A runnable command is not a run. The script cannot see whether a gate
-    # actually exercised anything, so require the agent to attest it ran the
-    # test gate for real (a real pass and a deliberate failure) by listing it
-    # in profile.verified, or to record why not.
-    item("no_test_run", bool(gates.get("test")) and not broken and "test" not in verified,
-         'the test gate is not recorded as run; run it for real (observe a real pass and a '
-         'deliberate failure), then add "test" to profile.verified, or record a reason')
+    # status cannot see whether a command exercises anything, so it reads the
+    # ledger gates.py writes when it actually runs a check. A real test must
+    # produce both a pass and a deliberate failure of the same command; a gate
+    # that can only ever exit 0 (no tests) cannot, and stays blocked.
+    unproven = sorted(name for name in test_checks if name not in broken and not proven(name))
+    item("no_test_run", bool(unproven),
+         "the test gate is not proven by real runs: " + ", ".join(unproven)
+         + "; run it with gates.py for a real pass and for a deliberate failure of the same command, "
+           "or record a reason")
     overview = index.get("workflow", {}).get("rules", {}).get("00-project-overview")
     overview_path = index.get("rules", {}).get(overview, {}).get("path") if overview else None
     item("generic_overview", bool(overview_path) and overview_path in index.get("scaffolds", {}),
          "00-project-overview is still the shipped frame; rewrite it for this project")
-    if gates.get("test"):
-        ci_files = []
-        workflows = root / ".github/workflows"
-        if workflows.is_dir():
-            ci_files += [p for pat in ("*.yml", "*.yaml") for p in workflows.glob(pat) if p.is_file()]
-        for extra in (".gitlab-ci.yml", ".gitlab/proveit.yml"):
-            if (root / extra).is_file():
-                ci_files.append(root / extra)
-        has_ci = any("gates.py test" in path.read_bytes().decode("utf8", "ignore") for path in ci_files)
-        item("no_ci_test", not has_ci, "no CI file runs gates.py test")
+    if test_checks:
+        targets = ["gates.py test"]
+        for name in test_checks:
+            check = checks.get(name)
+            if isinstance(check, dict) and check.get("argv"):
+                targets.append(" ".join(check["argv"]))
+        item("no_ci_test", not ci_runs_test(root, targets),
+             "no CI file runs the test gate or the project's test command (comments do not count)")
     return blockers, waived
+
+
+def ci_runs_test(root, targets):
+    """True if a CI file runs one of the target commands outside a comment."""
+    files = []
+    workflows = root / ".github/workflows"
+    if workflows.is_dir():
+        files += [p for pat in ("*.yml", "*.yaml") for p in workflows.glob(pat) if p.is_file()]
+    for extra in (".gitlab-ci.yml", ".gitlab/proveit.yml"):
+        if (root / extra).is_file():
+            files.append(root / extra)
+    for path in files:
+        text = path.read_bytes().decode("utf8", "ignore")
+        # Drop whole-line YAML comments so a commented command never counts.
+        active = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        if any(target in active for target in targets):
+            return True
+    return False
 
 
 def main():
