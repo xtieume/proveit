@@ -26,6 +26,28 @@ class HarnessTest(unittest.TestCase):
         dest.write_text(data)
         return dest
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_preserve_disabled_and_configured_hooks(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup")
+        hook = self.root / ".git/hooks/pre-push"
+        data = hook.read_bytes().replace(b"\n", b"\r\n")
+        hook.write_bytes(data)
+        hook.chmod(0o644)
+        self.cli("setup")
+        self.assertEqual(hook.read_bytes(), data)
+        self.assertEqual(hook.stat().st_mode & 0o777, 0o644)
+        hook.chmod(0o755)
+        self.cli("setup")
+        self.assertNotIn(b"\r", hook.read_bytes())
+        with tempfile.TemporaryDirectory() as shared:
+            subprocess.run(["git", "config", "core.hooksPath", shared], cwd=self.root, check=True)
+            target = Path(shared) / "pre-push"
+            target.write_bytes(data)
+            target.chmod(0o755)
+            self.cli("setup")
+            self.assertEqual(target.read_bytes(), data)
+
     def test_crlf_checkout(self):
         self.put("package.json", '{}\n')
         self.put(".agents/skills/custom/SKILL.md", "# Custom\n")

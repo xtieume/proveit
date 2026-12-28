@@ -605,16 +605,17 @@ def setup_summary(root):
         target = hooks / "pre-push"
         if hooks.is_symlink() or target.is_symlink():
             pending.append("review linked Git hooks")
+        elif subprocess.run(["git", "-C", str(root), "config", "--get", "core.hooksPath"],
+                            stdout=subprocess.DEVNULL).returncode != 1:
+            pending.append("integrate configured hooks directory")
         elif target.exists():
             if (".githooks/pre-push" in index["managed"] and target.is_file()
+                    and os.access(target, os.X_OK) and target.stat().st_nlink == 1
                     and b"\r\n" in target.read_bytes()
                     and target.read_bytes().replace(b"\r\n", b"\n") == source.read_bytes()):
                 publish(target, source.read_bytes())
             if not target.is_file() or target.read_bytes() != source.read_bytes() or not os.access(target, os.X_OK):
                 pending.append("review active pre-push hook")
-        elif subprocess.run(["git", "-C", str(root), "config", "--get", "core.hooksPath"],
-                            stdout=subprocess.DEVNULL).returncode != 1:
-            pending.append("integrate configured hooks directory")
         elif ".githooks/pre-push" in index["managed"]:
             hooks.mkdir(parents=True, exist_ok=True)
             with target.open("xb") as stream:
