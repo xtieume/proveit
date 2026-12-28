@@ -59,6 +59,16 @@ class DiscoveryIgnore(unittest.TestCase):
         subprocess.run(["git", "add", "-f", "tracked/go.mod"], cwd=self.root, check=True)
         self.assertEqual([m["cwd"] for m in self.scan(["demo/"])["modules"]], ["app", "tracked"])
 
+    def test_include_migration(self):
+        import sys
+        script = Path(__file__).resolve().parents[1] / ".agents/skills/goalrun-harness/scripts/harness.py"
+        self.put(".goalrun-include", "# inputs\n/build/\nschema.json\n")
+        for _ in range(2):
+            subprocess.run([sys.executable, script, "setup"], cwd=self.root, check=True, capture_output=True)
+        self.assertFalse((self.root / ".goalrun-include").exists())
+        self.assertEqual((self.root / ".goalrunignore").read_text(),
+                         "# inputs\n!/build/\n!/build/**\n!schema.json\n!schema.json/**\n")
+
     def test_invalid_patterns(self):
         for patterns in ("demo", [1], [""], ["../outside"], ["/tmp"], ["C:/absolute"]):
             with self.subTest(patterns=patterns), self.assertRaisesRegex(ValueError, "discovery_ignore"):

@@ -467,6 +467,26 @@ def reconcile(root, args):
             changes[ignore] = raw + (line if raw and not raw.endswith(b"\n") else b"") + line.join(missing) + line
     installed = install(root, args, old, changes)
     mapping = prepare_profile(root, old, changes, installed["platform"])
+    if args.action == "setup":
+        legacy_include = local(root, ".goalrun-include")
+        rules = local(root, ".goalrunignore")
+        profile_path = local(root, ".harness/profile.json")
+        active = json.loads(changes.get(profile_path) or profile_path.read_bytes())
+        defaults = runpy.run_path(str(Path(__file__).with_name("policy.py")))["DEFAULTS"]
+        if legacy_include.is_file() and not rules.exists() and active["packages"]["goalrun"] == defaults["packages"]["goalrun"]:
+            lines = legacy_include.read_text(encoding="utf8").splitlines()
+            if any(line.startswith("!") for line in lines):
+                print("preserve legacy include exceptions for manual reconciliation")
+            else:
+                migrated = []
+                for line in lines:
+                    if not line.strip() or line.startswith("#"):
+                        migrated.append(line)
+                        continue
+                    migrated.append("!" + line)
+                    migrated.append("!" + line.rstrip("/") + "/**")
+                changes[rules] = ("\n".join(migrated) + "\n").encode()
+                changes[legacy_include] = None
     mapping.update(installed)
     catalog = runpy.run_path(str(Path(__file__).with_name("catalog.py")))
     mapping.update(catalog["catalog"](root, changes, local, digest, old, mapping))
