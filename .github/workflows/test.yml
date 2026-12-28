@@ -46,6 +46,7 @@ jobs:
       - name: Report and testcase linters
         run: |
           python3 .agents/skills/docs-review/scripts/check_report.py --selfcheck
+          python3 .agents/skills/docs-review/scripts/test_scope.py
           python3 .agents/skills/testcase/scripts/summarize.py --selfcheck
       - name: Harness lint and provider templates
         run: |

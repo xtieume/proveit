@@ -47,6 +47,8 @@ def commands():
     for test in sorted(Path('tests').glob('test_*.py')):
         yield [str(test)]
     yield ['.agents/skills/goalrun-harness/scripts/test_harness.py']
+    yield [".agents/skills/docs-review/scripts/test_scope.py"]
+    yield [".agents/skills/testcase/scripts/test_review_scope.py"]
     yield ['.agents/skills/goalrun/scripts/test_goalrun.py']
     yield ['-m', 'unittest', 'discover', '-s', '.agents/skills/goalrun/scripts', '-p', 'test_run*.py']
 
