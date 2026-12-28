@@ -4,7 +4,9 @@
 
 # Proveit
 
-Make your coding agent prove its work with real tests.
+**Your agent says done. Make it prove it.**
+
+Proveit gives your coding agent a workflow for turning requirements into tests and checking that those tests catch bugs.
 
 [![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Fproveit%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square)](.claude-plugin/plugin.json)
 [![CI](https://github.com/xtieume/proveit/actions/workflows/test.yml/badge.svg)](https://github.com/xtieume/proveit/actions/workflows/test.yml)
@@ -18,47 +20,7 @@ Make your coding agent prove its work with real tests.
 
 </div>
 
-## Features
-
-- **Find hollow tests.** Goalrun plants a deliberate defect in your working files, checks whether your test catches it, then restores the files.
-- **Trace tests to requirements.** Give each requirement an ID so you can see which test covers it.
-- **Use your existing commands.** Goalrun Harness connects the project’s real test, build, and lint commands and checks the setup.
-- **Turn specs and designs into tests.** Generate test cases from a spec or an approved Figma design.
-- **Hand off a run.** Pass a named run and its checkpoint to another agent.
-- **Review evidence in your language.** Generate an HTML report with verdicts and changes between runs. English and Vietnamese labels ship with Proveit, and translation files support other languages.
-- **Attach evidence to test cases.** Link screenshots, logs, and other artifacts to checks in the report.
-
-## A real Goalrun run
-
-The discount test first checks only the return type. Goalrun disables the discount, the test still passes, and Goalrun reports **HOLLOW**. After the test checks the exact discounted price, it catches the same defect and earns **VERIFIED**.
-
-<p align="center">
-  <img src="docs/media/terminal.png" width="800" alt="Goalrun output showing HOLLOW followed by VERIFIED">
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/report-en-dark.png">
-    <img src="docs/media/report-en-light.png" width="800" alt="Goalrun HTML report for the discount demo">
-  </picture>
-</p>
-
-## How it works
-
-<p align="center">
-  <img src="docs/media/workflow-en.png" width="800" alt="Three steps from requirements to tests to verification">
-</p>
-
-## Skills
-
-| Skill | Role |
-| --- | --- |
-| [`goalrun-harness`](.agents/skills/goalrun-harness/SKILL.md) | Reads your project to wire up its actual test, build and lint commands, then checks mechanically that setup is complete. |
-| [`goalrun`](.agents/skills/goalrun/SKILL.md) | Turns a goal into a ledger of checks, builds each phase via an independent subagent, and refuses to say done until exit 0; also audits existing work. |
-| [`normalize`](.agents/skills/normalize/SKILL.md) | Rewrites a casual, rambling request into a compact engineering prompt with explicit escalation and done criteria. |
-| [`testcase`](.agents/skills/testcase/SKILL.md) | Generates test cases from specs or Figma, attacks its own output for gaps, implements automatable cases, and files failures. |
-| [`docs-review`](.agents/skills/docs-review/SKILL.md) | Audits documentation against a spec with line-cited verdicts. |
-| [`playwright-cdp`](.agents/skills/playwright-cdp/SKILL.md) | Pulls Notion pages and Slack threads (body, comments, attachments) into markdown via a logged-in browser. |
+A test can pass without checking the result you care about. A discount test that only checks the return type still passes when the discount disappears.
 
 ## Install
 
@@ -83,9 +45,106 @@ zcode plugin marketplace add xtieume/proveit
 zcode plugin install proveit@proveit-marketplace
 ```
 
-Also available for **Cursor, Antigravity, OpenCode, Gemini CLI, Devin CLI, Kimi Code, Hermes Agent, Muse, Pi, Factory Droid, GitHub Copilot CLI, and Qwen Code**. See the [installation guide](docs/install.md) for host-specific commands and single-skill setup.
+Reload Claude Code plugins with `/reload-plugins` or start a new Codex session.
 
-After installing, ask your agent to write test cases for `spec.md`, then run `/goalrun` with the feature you want to build.
+Also available for **Cursor, Antigravity, OpenCode, Gemini CLI, Devin CLI, Kimi Code, Hermes Agent, Muse, Pi, Factory Droid, GitHub Copilot CLI, and Qwen Code**. See the [installation guide](docs/install.md) for each tool and for single-skill setup.
+
+## Pick your starting point
+
+| You want | Type | You get |
+| --- | --- | --- |
+| Finish one task | `/proveit:goalrun` | Checks for the task |
+| Start a new project | `/proveit:goalrun-harness` | A workflow for your stack |
+| Set up an existing project | `/proveit:goalrun-harness` | A workflow that reuses your tools and rules |
+
+In Codex, replace `/proveit:` with `$`.
+
+### Finish one task
+
+Get runnable checks tied to requirement IDs without setting up a project harness. Paste this example into your agent chat.
+
+```text
+/proveit:goalrun Add CSV export to the orders page
+```
+
+Before calling the task done, [Goalrun](.agents/skills/goalrun/SKILL.md) checks whether the tests catch deliberate defects. It edits your working files in place and restores their original contents after each break.
+
+## Make every task in your repo prove itself
+
+Get the same checks-and-review workflow across tasks, agents, and sessions. Goalrun sets the standard for one task. [Goalrun Harness](.agents/skills/goalrun-harness/SKILL.md) writes that workflow into the project once, so you can ask for features without restating the steps.
+
+### Start a new project
+
+Get project rules, lifecycle skills, and a feature spec template from the start. Tell the agent which stack to use.
+
+```text
+/proveit:goalrun-harness Set up a new Python project with unittest
+```
+
+### Set up an existing project
+
+Keep the rules, skills, test commands, and CI you already use. The agent reads them, binds equivalent rules and skills, reuses test, build, and lint commands, and adds what the workflow still needs.
+
+```text
+/proveit:goalrun-harness Set up the harness for this project
+```
+
+### The next day
+
+Ask for a feature in plain language. For example, type **Add password reset**. The agent follows the project's workflow.
+
+1. Write the acceptance criteria in a spec with requirement IDs.
+2. Write a runnable test for each requirement and check that it fails for the expected reason.
+3. Implement password reset and rerun the affected tests.
+4. Run the project gates and verify that the tests catch controlled defects.
+5. Review the verified diff.
+
+<details>
+<summary>Files added by default on GitHub</summary>
+
+- **Project rules and lifecycle skills**
+  `.agents/rules/` and `.agents/skills/`
+- **Workflow, check profile, generated index, and verification tools**
+  `.harness/workflow.md`, `.harness/profile.json`, `.harness/index.json`, `.harness/tools/`, `.harness/verify.sh`, and `scripts/harness`
+- **Feature spec template**
+  `docs/specs/_template.md`
+- **Issue and PR templates, CI checks, and a local pre-push hook**
+  `.github/ISSUE_TEMPLATE/feature.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/workflows/description.yml` / `.github/workflows/harness.yml`, and `.githooks/pre-push`
+
+</details>
+
+Setup is complete once the agent connects the project's commands and checks that the workflow works. If you start with no tests, you still need runnable checks to verify a feature. Goalrun runs on macOS and Linux. It does not run directly on Windows.
+
+## A real Goalrun run
+
+The discount test first checks only the return type. Goalrun disables the discount, the test still passes, and Goalrun reports **HOLLOW**. After the test checks the exact discounted price, it catches the same defect and earns **VERIFIED**.
+
+<p align="center">
+  <img src="docs/media/terminal.png" width="800" alt="Goalrun output showing HOLLOW followed by VERIFIED">
+</p>
+
+<details>
+<summary>Open the HTML report</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/report-en-dark.png">
+    <img src="docs/media/report-en-light.png" width="800" alt="Goalrun HTML report for the discount demo">
+  </picture>
+</p>
+
+</details>
+
+Goalrun can hand off a named run and its checkpoint to another agent. Its HTML report shows verdicts and changes between runs, and can link screenshots and logs to checks. Reports ship with English and Vietnamese labels and accept translation files for other languages.
+
+## Other skills
+
+| Skill | What it does |
+| --- | --- |
+| [`normalize`](.agents/skills/normalize/SKILL.md) | Turns a loose request into an engineering prompt with clear completion and escalation criteria. |
+| [`testcase`](.agents/skills/testcase/SKILL.md) | Derives and reviews test cases from specs or approved Figma designs, then implements automatable cases. |
+| [`docs-review`](.agents/skills/docs-review/SKILL.md) | Audits docs against a spec and cites the lines behind each verdict. |
+| [`playwright-cdp`](.agents/skills/playwright-cdp/SKILL.md) | Captures Notion pages and Slack threads, including comments and attachments, as Markdown through a logged-in browser. |
 
 ## Documentation
 

@@ -1,7 +1,7 @@
 ---
 id: F-0002
 title: "Introduce the project in three languages and keep reference guides in docs"
-revision: 2
+revision: 3
 issue: null
 allowed_paths:
   - README.md
@@ -20,7 +20,7 @@ risk: low
 
 ## Overview
 
-The README explains the problem, shows a real hollow test and links to details. Installation, contribution and run guides live in `docs/`.
+The README explains the problem, leads with installation and shows when to use Goalrun on its own or set up Goalrun Harness for a new or existing project. It describes the generated files and the remaining integration checks, then shows a real hollow test. Installation, contribution and run guides live in `docs/`.
 
 ## Requirements
 

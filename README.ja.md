@@ -4,7 +4,9 @@
 
 # Proveit
 
-実際のテストでコーディングエージェントの成果を検証します。
+**エージェントが「完了」と言った。なら証明させよう。**
+
+Proveit は、コーディングエージェントが要件をテストに落とし込み、そのテストで不具合を検出できるか確かめるためのツールです。
 
 [![Version](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Fproveit%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square)](.claude-plugin/plugin.json)
 [![CI](https://github.com/xtieume/proveit/actions/workflows/test.yml/badge.svg)](https://github.com/xtieume/proveit/actions/workflows/test.yml)
@@ -18,47 +20,7 @@
 
 </div>
 
-## 機能
-
-- **形だけのテストを検出。** Goalrun は作業中のファイルに意図的に不具合を入れ、テストで検出できるか確認してから元に戻します。
-- **要件とテストを紐づける。** 要件ごとに ID を付け、どのテストが検証するか追跡できます。
-- **既存のコマンドを使う。** Goalrun Harness はプロジェクトのテスト・ビルド・lint コマンドを接続し、設定を確認します。
-- **仕様やデザインからテストケースを作る。** 仕様書や承認済みの Figma デザインをもとにテストケースを作成できます。
-- **作業を引き継ぐ。** 名前付きの実行と進捗のチェックポイントを別のエージェントに渡せます。
-- **言語を選んでレポートを読む。** HTML レポートで判定と前回との差分を確認できます。英語とベトナム語の表示文言を同梱し、翻訳ファイルで他の言語にも対応します。
-- **証拠を添付する。** スクリーンショットやログなどをテストケースに紐づけ、レポートに表示できます。
-
-## Goalrun の実行例
-
-最初の割引テストは、戻り値の型だけを確認します。Goalrun が割引を無効にしてもテストは通るため、判定は **HOLLOW** です。割引後の金額を厳密に確認するように直すと、同じ不具合を検出して **VERIFIED** になります。
-
-<p align="center">
-  <img src="docs/media/terminal.png" width="800" alt="HOLLOW と VERIFIED を順に表示する Goalrun の実行結果">
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/report-ja-dark.png">
-    <img src="docs/media/report-ja-light.png" width="800" alt="割引デモの Goalrun HTML レポート">
-  </picture>
-</p>
-
-## 仕組み
-
-<p align="center">
-  <img src="docs/media/workflow-ja.png" width="800" alt="要件からテストと検証までの3ステップ">
-</p>
-
-## スキル
-
-| スキル | 役割 |
-| --- | --- |
-| [`goalrun-harness`](.agents/skills/goalrun-harness/SKILL.md) | プロジェクトを調べ、実際のテスト・ビルド・lint コマンドを接続し、セットアップの完了を機械的に確認します。 |
-| [`goalrun`](.agents/skills/goalrun/SKILL.md) | ゴールをレジャー化し、独立サブエージェントで段階的に実装。exit 0 まで完了と言わず、既存作業の監査も実行。 |
-| [`normalize`](.agents/skills/normalize/SKILL.md) | 長く雑多な依頼文を、エスカレーション条件と完了基準つきの簡潔な技術プロンプトへ整形。 |
-| [`testcase`](.agents/skills/testcase/SKILL.md) | 仕様書や Figma からテストケースを作成し、抜け漏れを自己攻撃したうえで自動テスト実装とバグ起票を実施。 |
-| [`docs-review`](.agents/skills/docs-review/SKILL.md) | 仕様書とドキュメントを突き合わせて監査し、全判定に出典行を付与。 |
-| [`playwright-cdp`](.agents/skills/playwright-cdp/SKILL.md) | ログイン済みブラウザ経由で Notion ページや Slack スレッド（本文・全コメント・添付）を Markdown 化。 |
+テストが通っても、肝心の結果を確かめているとは限りません。割引処理の戻り値の型しか見ていなければ、割引を取り除いてもテストは通ります。
 
 ## インストール
 
@@ -83,10 +45,107 @@ zcode plugin marketplace add xtieume/proveit
 zcode plugin install proveit@proveit-marketplace
 ```
 
-**Cursor、Antigravity、OpenCode、Gemini CLI、Devin CLI、Kimi Code、Hermes Agent、Muse、Pi、Factory Droid、GitHub Copilot CLI、Qwen Code** にも対応しています。各ツールのコマンドとスキル単体の導入方法は[インストールガイド](docs/install.md)を参照してください。
+Claude Code では `/reload-plugins` を実行します。Codex では新しいセッションを開きます。
 
-インストール後、エージェントに `spec.md` のテストケースを作るよう依頼し、実装したい機能を `/goalrun` に渡します。
+**Cursor、Antigravity、OpenCode、Gemini CLI、Devin CLI、Kimi Code、Hermes Agent、Muse、Pi、Factory Droid、GitHub Copilot CLI、Qwen Code** でも使えます。ツール別の手順やスキル単体での導入は、[インストールガイド](docs/install.md)を参照してください。
+
+## 使い方を選ぶ
+
+| やりたいこと | 入力するコマンド | 得られるもの |
+| --- | --- | --- |
+| 目の前のタスクを終える | `/proveit:goalrun` | 要件ごとのチェック |
+| 新しいプロジェクトを始める | `/proveit:goalrun-harness` | 技術構成に合う手順 |
+| 既存のプロジェクトに導入する | `/proveit:goalrun-harness` | 既存の環境を活かす手順 |
+
+Codex では `/proveit:` を `$` に置き換えてください。
+
+### 目の前のタスクを終える
+
+要件 ID ごとに、実行できるチェックを用意できます。ハーネスの事前設定は不要です。この例をエージェントのチャット欄に貼り付けてください。
+
+```text
+/proveit:goalrun 注文一覧にCSV出力を追加
+```
+
+[Goalrun](.agents/skills/goalrun/SKILL.md) は完了と判断する前に、意図的に入れた不具合をテストが検出できるか確かめます。作業中のファイルを直接変更し、試行ごとに元の内容に戻します。
+
+## プロジェクトのどのタスクにも、検証の手順を
+
+エージェントやセッションが変わっても、同じ手順で検証し、レビューできます。Goalrun は目の前のタスクにその手順を適用します。[Goalrun Harness](.agents/skills/goalrun-harness/SKILL.md) で一度プロジェクトに組み込めば、機能を依頼するたびに手順を伝える必要がなくなります。
+
+### 新しいプロジェクトを始める
+
+プロジェクトのルール、開発工程ごとのスキル、機能仕様のひな形を最初から用意できます。使う技術スタックをエージェントに伝えてください。
+
+```text
+/proveit:goalrun-harness unittestを使う新規Pythonプロジェクトにハーネスを設定
+```
+
+### 既存のプロジェクトに導入する
+
+今のルール、スキル、テストコマンド、CI を活かせます。エージェントは既存の設定を読み、同じ役割のルールとスキルを紐づけます。テスト、ビルド、lint のコマンドを再利用し、足りない部分を補います。
+
+```text
+/proveit:goalrun-harness このプロジェクトにハーネスを設定
+```
+
+### 翌日からの使い方
+
+普段どおり **パスワード再設定機能を追加** と入力します。エージェントはプロジェクトの手順に沿って進めます。
+
+1. 受け入れ条件を仕様にまとめ、要件ごとに ID を付ける。
+2. 各要件のテストを書き、想定した理由で失敗することを確かめる。
+3. パスワード再設定機能を実装し、関連するテストを再実行する。
+4. プロジェクトで必須のチェックを実行し、仕込んだ不具合をテストが検出するか確かめる。
+5. 検証した差分をレビューする。
+
+<details>
+<summary>GitHub 向けの既定のセットアップで追加されるファイル</summary>
+
+- **プロジェクトのルールと開発工程ごとのスキル**
+  `.agents/rules/`、`.agents/skills/`
+- **開発手順、チェック設定、インデックス、検証ツール**
+  `.harness/workflow.md`、`.harness/profile.json`、`.harness/index.json`、`.harness/tools/`、`.harness/verify.sh`、`scripts/harness`
+- **機能仕様のひな形**
+  `docs/specs/_template.md`
+- **Issue と PR のひな形、CI のチェック、ローカルの pre-push フック**
+  `.github/ISSUE_TEMPLATE/feature.yml`、`.github/PULL_REQUEST_TEMPLATE.md`、`.github/workflows/description.yml` / `.github/workflows/harness.yml`、`.githooks/pre-push`
+
+</details>
+
+セットアップは、エージェントがプロジェクトのコマンドを接続し、一連の手順が機能することを確かめて完了です。テストがまだない場合、機能の検証には実行できるチェックが必要です。Goalrun は macOS と Linux で動作します。Windows では直接実行できません。
+
+## Goalrun の実行例
+
+最初のテストは、割引処理の戻り値の型しか確認していません。Goalrun が割引を無効にしてもテストは通り、判定は **HOLLOW** になります。割引後の金額を厳密に確認するように直すと、同じ不具合を検出でき、判定が **VERIFIED** に変わります。
+
+<p align="center">
+  <img src="docs/media/terminal.png" width="800" alt="HOLLOW と VERIFIED を順に表示する Goalrun の実行結果">
+</p>
+
+<details>
+<summary>HTML レポートを開く</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/report-ja-dark.png">
+    <img src="docs/media/report-ja-light.png" width="800" alt="割引デモの Goalrun HTML レポート">
+  </picture>
+</p>
+
+</details>
+
+Goalrun では、名前付きの実行とチェックポイントを別のエージェントに引き継げます。HTML レポートには判定や前回からの変更が表示され、チェックごとにスクリーンショットやログを添付できます。英語とベトナム語の表示を同梱しており、翻訳ファイルで他の言語にも対応できます。
+
+## その他のスキル
+
+| スキル | できること |
+| --- | --- |
+| [`normalize`](.agents/skills/normalize/SKILL.md) | 曖昧な依頼を、完了条件と相談が必要な条件を明示した開発用のプロンプトに整えます。 |
+| [`testcase`](.agents/skills/testcase/SKILL.md) | 仕様や承認済みの Figma デザインからテストケースを作成し、抜けを確認して、自動化できるケースを実装します。 |
+| [`docs-review`](.agents/skills/docs-review/SKILL.md) | ドキュメントを仕様と照合し、判定の根拠となる行を示します。 |
+| [`playwright-cdp`](.agents/skills/playwright-cdp/SKILL.md) | ログイン済みのブラウザーから Notion ページや Slack スレッドを取得し、コメントや添付ファイルも含めて Markdown にまとめます。 |
 
 ## ドキュメント
 
-[インストールガイド](docs/install.md) · [構成](docs/how-it-works.md) · [実行・引き継ぎ・レポート](docs/runs-and-reports.md) · [貢献ガイド](docs/contributing.md) · [ライセンス](LICENSE)
+[インストールガイド](docs/install.md) · [アーキテクチャ](docs/how-it-works.md) · [実行・引き継ぎ・レポート](docs/runs-and-reports.md) · [コントリビューション](docs/contributing.md) · [ライセンス](LICENSE)
