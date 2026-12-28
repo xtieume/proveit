@@ -89,6 +89,23 @@ def redacted_argv(argv, token):
     return [arg.replace(token, '[redacted]') if token else arg for arg in argv]
 
 
+def checker_program_mark(root, checker, engine):
+    """Mark the checker program itself. checker_sha256 pins the declared entrypoint,
+    but the executable the contract actually runs through (checker[0]) can be a
+    workspace file outside the source walk and carry the real logic; track its
+    identity so swapping it stales the proof."""
+    if not isinstance(checker, (list, tuple)) or not checker or not isinstance(checker[0], str):
+        return None
+    program = checker[0]
+    # subprocess resolves a path with a separator against cwd (the run root) and a
+    # bare name through PATH, the same way the checker is launched.
+    if os.sep in program or (os.altsep and os.altsep in program):
+        full = os.path.join(root, program)
+    else:
+        full = shutil.which(program)
+    return [program, input_mark(full, engine) if full else 'unresolved']
+
+
 # Per-process bookkeeping: terminal, SSH/tmux session and per-step CI variables differ between
 # two shells running the same checks, so they must not stale a proof.
 SESSION_VARIABLES = {
@@ -539,17 +556,21 @@ def fingerprint(store, view, engine):
                     pinned = contract_coverage.checker_paths(
                         Path(store.root), contract['checker_sha256'])
                     spec_mark = [spec_mark, {key: input_mark(str(path), engine)
-                                             for key, path in pinned.items()}]
+                                             for key, path in pinned.items()},
+                                 checker_program_mark(store.root, contract['checker'], engine)]
                 except (OSError, ValueError, KeyError, TypeError):
                     spec_mark = [spec_mark, 'invalid checker declaration']
     if 'coverage_plan' in view['checkpoint']:
         plan = view['checkpoint']['coverage_plan']
         inputs['coverage_plan'] = plan
         try:
+            contract = plan_contract(plan) or {}
             pinned = contract_coverage.checker_paths(
-                Path(store.root), (plan_contract(plan) or {}).get('checker_sha256', {}))
+                Path(store.root), contract.get('checker_sha256', {}))
             inputs['coverage_checkers'] = {key: input_mark(str(path), engine)
                                            for key, path in pinned.items()}
+            inputs['coverage_checker_program'] = checker_program_mark(
+                store.root, contract.get('checker'), engine)
         except (OSError, ValueError, TypeError):
             inputs['coverage_checkers'] = 'invalid checker declaration'
     return {group: digest(json.dumps(value, sort_keys=True).encode()) for group, value in (

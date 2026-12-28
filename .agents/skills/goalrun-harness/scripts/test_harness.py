@@ -583,6 +583,18 @@ class HarnessTest(unittest.TestCase):
             self.cli("feature", "--title", "A", code=2)
             self.assertEqual(list(Path(other).iterdir()), [])
 
+    def test_template_gitignore_covers_setup_patterns(self):
+        # Copying the shipped template set then running `init` must leave no
+        # ignore gap that `setup` would have filled; otherwise the run lock
+        # stays untracked and the pre-push clean check blocks the push.
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup")
+        injected = set((self.root / ".gitignore").read_text().split())
+        template = Path(__file__).parents[1] / "assets/proveit/.gitignore"
+        shipped = set(template.read_text().split())
+        self.assertLessEqual(injected, shipped,
+                             f"template .gitignore misses setup patterns: {injected - shipped}")
+
 
 if __name__ == "__main__":
     unittest.main()

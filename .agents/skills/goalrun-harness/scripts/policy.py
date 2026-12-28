@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 DEFAULTS = {
     "packages": {
         "goalrun": {
-            "scripts_sha256": "9b5619ec2279ad54f6bf1f2ece803a8633a5ccfa220354bd49af05cdda4a4107",
+            "scripts_sha256": "b12c3cf50f49fb8690d7419ff9bf4ff74b8b17fb411b2210d91b78aa8f1909e7",
             "version": "2.1.5",
             "repo": "https://github.com/xtieume/proveit.git",
             "path": ".agents/skills/goalrun",
