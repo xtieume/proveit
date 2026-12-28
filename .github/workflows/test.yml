@@ -3,24 +3,79 @@ name: Test
 on:
   pull_request:
   push:
-    branches: [main]
 
 jobs:
+  eval:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 tests/test_eval.py
+      - run: python3 tests/test_agent_eval.py
+      - run: python3 tests/test_pre_eval.py
+      - name: Compare skill behavior
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git merge-base origin/main HEAD)
+          fi
+          python3 tests/eval_skills.py "$BASE" HEAD
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skill-eval
+          path: eval.json
+          if-no-files-found: error
+
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: goalrun self-checks
         run: python3 .agents/skills/goalrun/scripts/test_goalrun.py
       - name: Persistent run lifecycle and storage regressions
         run: python3 -m unittest discover -s .agents/skills/goalrun/scripts -p 'test_run*.py'
+      - name: Last-room booking sample
+        run: python3 docs/examples/booking/run_sample.py
       - name: Report and testcase linters
         run: |
           python3 .agents/skills/docs-review/scripts/check_report.py --selfcheck
+          python3 .agents/skills/docs-review/scripts/test_scope.py
           python3 .agents/skills/testcase/scripts/summarize.py --selfcheck
+      - name: Harness lint and provider templates
+        run: |
+          python3 .agents/skills/goalrun-harness/scripts/test_harness.py
+          python3 tests/test_gates.py
+          python3 tests/test_dependency_pins.py
+          python3 tests/test_ui_evidence.py
+          python3 tests/test_runner_cleanup.py
+          python3 tests/test_discovery_ignore.py
+          python3 tests/test_evidence.py
+          python3 tests/test_push.py
+          python3 tests/test_description.py
+          python3 tests/test_project_template.py
+          python3 tests/test_platforms.py
+          python3 tests/test_case_runner.py
+          python3 tests/test_harness_flow.py
       - name: Plugin packaging checks
         run: |
           python3 scripts/sync_plugins.py --check
           python3 tests/test_plugins.py
       - name: Review skill harness
         run: python3 scripts/review_skills.py --selfcheck
+
+  portable-harness:
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - run: python tests/test_harness_portable.py
+      - run: python tests/test_evidence.py

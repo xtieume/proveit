@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Last room · January 2027</title>
+<style>
+:root { font: 16px/1.5 system-ui, sans-serif; color: #173443; background: #ecf4f5 }
+body { margin: 0 }
+main { max-width: 42rem; margin: 3rem auto; padding: 0 1rem }
+h1 { font-size: clamp(2rem, 6vw, 3rem); letter-spacing: -.04em; line-height: 1.1 }
+section { background: white; padding: 1.25rem; border-radius: 1rem; margin-block: 1rem }
+label { display: grid; gap: .25rem; font-weight: 650; margin-block-end: .75rem }
+input, button { box-sizing: border-box; font: inherit; min-height: 44px; padding: .5rem .75rem; border: 1px solid #56737e; border-radius: .5rem }
+button { background: #174658; color: white; cursor: pointer; margin: .125rem }
+button:disabled { opacity: .6; cursor: wait }
+:focus-visible { outline: 3px solid #a64800; outline-offset: 2px }
+#message { min-height: 1.5rem; color: #9c3213 }
+#message[data-success="true"] { color: #176047 }
+#retry[hidden] { display: none }
+.actions { display: flex; flex-wrap: wrap; gap: .25rem }
+</style>
+<main>
+<h1>Last room</h1>
+<p id="customer"></p>
+<section aria-label="Reservation status">
+<p id="availability" role="status">Loading availability…</p>
+<p id="order"></p>
+</section>
+<section aria-label="Reservation actions">
+<form id="booking" novalidate>
+<label>Arrival date <input id="arrival" type="date" required min="2027-01-01" max="2027-01-31" value="2027-01-01"></label>
+<label>Guests <input id="people" type="number" required min="1" max="2" value="1"></label>
+<button id="hold">Hold room</button>
+</form>
+<div class="actions">
+<button data-action="extend">Extend hold</button><button data-action="pay">Pay</button>
+<button data-action="cancel">Cancel reservation</button><button id="refresh">Refresh</button>
+</div>
+<p id="message" role="alert"></p>
+<button id="retry" hidden>Retry request</button>
+</section>
+</main>
+<script>
+const guest = Number(new URLSearchParams(location.search).get('guest') || '0');
+const customer = document.querySelector('#customer');
+const availability = document.querySelector('#availability');
+const order = document.querySelector('#order');
+const form = document.querySelector('#booking');
+const arrival = document.querySelector('#arrival');
+const people = document.querySelector('#people');
+const message = document.querySelector('#message');
+const retry = document.querySelector('#retry');
+let pendingRequest;
+let busy = false;
+
+customer.textContent = guest === 0 ? 'Reservation for guest A' : 'Reservation for guest B';
+function render(data) {
+    const current = data.orders[guest];
+    const remaining = current.phase === 'held' ? current.deadline - data.clock : 0;
+    availability.textContent = data.available ? '1 room available' : 'No rooms available';
+    order.textContent = `Status: ${current.phase}. Hold: ${remaining} ticks. Captured: ${current.captured}¢. Refunded: ${current.refunded}¢.`;
+}
+async function refresh() {
+    try {
+        const response = await fetch('/api/booking');
+        if (!response.ok) throw Error();
+        render(await response.json());
+    } catch {
+        delete message.dataset.success;
+        message.textContent = 'Could not load availability. Refresh to try again.';
+    }
+}
+function invalid(input, text) {
+    delete message.dataset.success;
+    message.textContent = text;
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+}
+async function send(payload) {
+    if (busy) return;
+    busy = true;
+    pendingRequest = payload;
+    retry.hidden = true;
+    document.querySelectorAll('button').forEach(button => { button.disabled = true; });
+    delete message.dataset.success;
+    message.textContent = 'Sending request…';
+    try {
+        const response = await fetch('/api/event', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+        if (response.status >= 500) throw Error();
+        if (result.booking) render(result.booking);
+        message.textContent = result.error || (result.accepted ? 'Reservation updated.' : 'Action unavailable.');
+        message.dataset.success = String(result.accepted === true);
+        pendingRequest = undefined;
+    } catch {
+        message.textContent = 'Response lost. Retry the same request.';
+        retry.hidden = false;
+    } finally {
+        busy = false;
+        document.querySelectorAll('button').forEach(button => { button.disabled = false; });
+    }
+}
+function action(name, fields = {}) {
+    send({guest, action: name, id: crypto.randomUUID(), ...fields});
+}
+form.addEventListener('submit', event => {
+    event.preventDefault();
+    arrival.removeAttribute('aria-invalid');
+    people.removeAttribute('aria-invalid');
+    if (!arrival.validity.valid) return invalid(arrival, 'Choose a January 2027 arrival.');
+    if (!people.validity.valid) return invalid(people, 'Choose one or two guests.');
+    action('hold', {date: arrival.value, people: people.valueAsNumber});
+});
+document.querySelectorAll('[data-action]').forEach(button => {
+    button.addEventListener('click', () => action(button.dataset.action));
+});
+document.querySelector('#refresh').addEventListener('click', refresh);
+retry.addEventListener('click', () => { if (pendingRequest) send(pendingRequest); });
+window.addEventListener('pageshow', refresh);
+</script>
+</html>

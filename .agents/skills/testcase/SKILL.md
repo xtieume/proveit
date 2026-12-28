@@ -66,6 +66,10 @@ Read `references/coverage-map.md` (plus `i18n-jp.md` if Japanese text) and work 
 
 Requirement is a design (Figma link, mockup, screenshot)? Read `references/design-validation.md` as well. It gates first — a frame is a requirement only when named, versioned, approved and mapped — then adds the dimensions a frame hides (empty, overflow, focus, dark mode). Discrepancies go in **this same table, all eleven columns**, with `Req` = `D<n>`; step 6's `--requirements` then reports any `D<n>` nothing traces to. Categorise design cases by what they exercise, not as `UI` wholesale, or every one of them trips the success-path-only lint.
 
+For new reviews, follow [review packets](references/review-packets.md) before generating cases.
+Freeze obligations from two independent source-only maps. Resolve genuine ambiguities at the source.
+Retain the legacy completion check for earlier review logs.
+
 ### 3. Generate pass-1 test cases
 
 Write to `$TESTCASES` unless the user explicitly names a path.
@@ -76,7 +80,7 @@ Everything else is a working artifact under `$TESTCASE_DIR` (CSV, review finding
 
 Step-1 IDs go to `$GOAL_DIR/reqs.txt` for this run; reuse existing IDs; do not replace the full list with this invocation's subset.
 
-The coverage map stays in the reply; persist only on request, to `$TESTCASE_DIR/coverage-map.md`.
+Keep scope and witness files in the selected run. The narrative map stays in the reply; persist only on request, to `$TESTCASE_DIR/coverage-map.md`.
 
 | ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | Distinguishes from | Priority | Automatable | Evidence |
 | -- | --- | -------- | --------- | ------------- | ----- | --------------- | ------------------ | -------- | ----------- | -------- |
@@ -128,8 +132,22 @@ No duplicate cases to inflate the count. One distinct behavior or risk per case.
 
 **The core purpose of this skill. Never skip it.**
 
-Spawn subagents (`Agent`/`Task`, `general-purpose`) and give each **only**: the requirement text, the test case table, the path to `references/coverage-map.md` (+ `i18n-jp.md` if used), and run ID, canonical
-workspace, schema version, selected paths and review role.
+Passing draft generation directly to the user stops this workflow early.
+Once pass 1 exists, run the complete lint and obligation checks in [review packets](references/review-packets.md).
+Fix gaps together and dispatch both reviewers in this turn. Pause unresolved ambiguity under the rules below.
+Use the full frozen draft first. On later rounds, both reviewers focus on the computed impact set and its dependencies.
+
+Discover the host's independent-agent interface, including delegated worker
+tools and host-provided review sessions. Start two read-only reviewers with
+the same frozen draft before waiting for either. Give each only the source
+requirements, draft case table, applicable coverage references, run ID,
+canonical workspace, schema version, selected paths and review role. Assign
+one Trace + Arithmetic and one Attack + Discrimination + Arithmetic. Do not
+ask the user to start reviewers while the host can dispatch them. Where a
+supervisor controls reviewer access, request two slots through the host and
+resume from the same frozen draft when they arrive. If the host cannot
+provide independent review, follow the inline fallback below and disclose
+the downgrade.
 
 **Not your pass-1 reasoning** — sharing your analysis makes the reviewer rubber-stamp your blind spots. It must rebuild the coverage map from the requirement and map the cases onto it.
 
@@ -144,7 +162,10 @@ Run **two reviewers per round, in parallel**, each carrying the Arithmetic lens 
 
 Each returns only: (1) dimensions with no case, (2) duplicates, (3) weak cases — vague steps, missing/untestable expected result, no traceability, (4) expected results contradicting the requirement. Merge the two, drop overlap.
 
-**Repeat until a round converges** — adds no case, changes no expected result. Strip the previous round's notes first; a reviewer that sees them agrees instead of re-deriving. No fixed cap: P0/P1 gaps mean another round, P2 wording tweaks end the loop. Rounds do not stop because a number was reached — if P0/P1 gaps are still appearing at round 4, run round 5, and if you are made to stop while they are, report the loop **unconverged** rather than finished. Stopping early and converging are different outcomes and never share a word.
+**Converge on evidence.** No new case, changed expected result or unresolved P0/P1 finding.
+P2 wording alone ends review. Strip prior notes. A repeated draft, recurring fault after rebuild or
+unchanged disputed evidence calls for diagnosis, never another identical dispatch. Record a pause
+when blocked. A smaller packet or a round count can never establish convergence.
 
 **Log every round** in `$TESTCASE_DIR/rounds.md`, one row per round, before starting the next:
 
@@ -183,6 +204,17 @@ before looking at your table. A killed reviewer is not an empty round.
 
 ### 5. Merge the findings
 
+Wait for both reviewer results before writing a verdict. Merge accepted
+findings into the live table and append the actual round result to
+`rounds.md`. A missing response cannot count as convergence. A changed
+draft returns to step 4. Before recording convergence, run diagnostic
+case lint on the candidate. If it still flags a REQ, inspect its steps
+and expected result. Correct an inaccurate category only when the case
+already exercises the claimed risk. Otherwise add a real risk witness
+and send the changed draft through review again. Keep the reviewed
+snapshot and run the required completion check in step 6.
+
+
 Append new cases to the same file, plus a section per case:
 
 ```text
@@ -203,7 +235,10 @@ python3 scripts/summarize.py "$TESTCASES" --csv "$TESTCASE_DIR/out.csv"        #
 python3 scripts/summarize.py --diff "$TESTCASE_DIR/previous.md" "$TESTCASES"
 ```
 
-**Completion check — required, and the one that decides whether the run is finished:**
+**Completion check.** For new reviews first require a successful packet check for the reviewed
+draft. Repeat the packet command with the same inputs and predecessor, replacing `--out` with
+`--check` against its saved JSON. Then run the full legacy completion command. A pause always uses
+the command below even if coverage has gaps. No new artifacts are required to read historical logs.
 
 ```bash
 python3 scripts/summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt" --rounds "$TESTCASE_DIR/rounds.md"
@@ -285,3 +320,63 @@ system never produces: "one day before three years" is not an anniversary. Preco
 derived from the rules — dates and quantities alike — not chosen freely.
 
 **9 — Be adversarial.** "How could this fail even though the happy path works?" drives the second pass.
+
+## Coverage obligations for finite contracts
+
+Before generating cases, review the approved input partitions, boundaries,
+combinations, reachable state/action pairs, sequences and failure modes.
+Map each mandatory obligation to a witness trace and derive expected
+observations from the approved model independently of the implementation.
+Use bounded exhaustive checks or seeded longer traces and preserve mismatches
+as regression cases. Report scope and counts alongside REQ coverage.
+Record each witness as a stable ID, requirement ID, obligation kind and
+ordered sequence of valid action IDs. Count executions against the agreed
+scope and report omitted cases or unapproved assumptions before sign-off.
+
+For ordinary goalrun specs, draft the finite obligations from the
+classified REQs before building tests. Inspect real application entry points
+to write an observation-only adapter. It must never return expected results
+from the model. Review long histories separately from transition coverage:
+identify state-changing prefixes, replays, late events, and boundary/failure
+interactions. Add selected higher-order sequences when the source supports
+them. Keep nonmodeled checks in the ledger and name any missing evidence.
+
+Shortest paths to observable states collapse histories that can expose
+different implementation defects. For each repeatable or idempotent action,
+compare zero, one and two accepted repetitions before the next affected
+operation. Cross those histories with each relevant context change before
+that operation, such as expiry, cancellation, or another actor taking the
+released resource. Check that each repetition was actually accepted.
+Save these witnesses explicitly, independent of seeded sampling, and
+recompute expected observations from the written rules. Record excluded
+combinations and deduplicate by input sequence and expected observations.
+
+When lint reports missing risk coverage, add a witness that exercises an
+actual limit, rejection or failure for that REQ. Keep the before/after
+context and expected affected and unaffected state explicit. For behavior
+triggered by a prerequisite becoming true, test immediately before and
+after that change, and include an already-consumed or ineligible event
+when the source defines it. Relabeling a happy path does not close the gap.
+
+For finite coverage, report authored case rows, generated distinct traces,
+and executed traces separately. A table with one row per REQ establishes
+only traceability. Before calling the draft ready for review, include
+the model and witness manifest, or explicitly mark generation pending.
+A parameterized row can reference a reproducible manifest instead of
+printing thousands of similar rows. Review the boundary strata, sampled
+histories and concrete expected observations behind that row. Keep the
+budget, seed and deduplication rule with the manifest.
+
+### Identity and other relational guarantees
+
+For a requirement that an object is reused, compare observations before and
+after the action. Find an independent identity witness in the system, such
+as an existing object handle, audit event, provider reference or lifecycle
+record. A stable owner key, unchanged status or repeated request key does
+not establish that the object itself was reused. A useful mutation replaces
+the object while preserving the owner and status. Run it against the same
+assertion. Test equality of observed identity rather than a particular ID
+format unless the source requires one. If no available observation separates
+reuse from replacement, record the missing witness and keep the requirement
+open. When implementation changes are authorized, add the narrowest reliable
+observation and verify that it represents actual allocation.

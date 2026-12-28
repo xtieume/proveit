@@ -879,6 +879,8 @@ def selfcheck():
             if table is gap:
                 assert "Lint (pending: the review loop is paused)" in run.stdout and "R2" in run.stdout
 
+    subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                       "test_review_scope.py")], check=True)
     print("selfcheck ok")
 
 

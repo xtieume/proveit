@@ -1,0 +1,163 @@
+{
+  "version": "1",
+  "source": "docs/examples/stock/README.md",
+  "approved_by": "example fixture; replace with actual approval for project use",
+  "assumptions": [
+    "single process, serial commands, fresh stock for each trace"
+  ],
+  "precondition": "Capacity is 2; each command holds or releases 1 or 2 units.",
+  "postcondition": "Accept iff resulting held quantity is in [0, 2]. Rejection leaves held unchanged.",
+  "invariant": {
+    "statement": "Held remains between 0 and 2",
+    "allowed_states": [
+      "0",
+      "1",
+      "2"
+    ]
+  },
+  "states": [
+    "0",
+    "1",
+    "2"
+  ],
+  "initial": "0",
+  "actions": [
+    "+1",
+    "+2",
+    "-1",
+    "-2"
+  ],
+  "transitions": {
+    "0": {
+      "+1": {
+        "next": "1",
+        "accept": true
+      },
+      "+2": {
+        "next": "2",
+        "accept": true
+      },
+      "-1": {
+        "next": "0",
+        "accept": false
+      },
+      "-2": {
+        "next": "0",
+        "accept": false
+      }
+    },
+    "1": {
+      "+1": {
+        "next": "2",
+        "accept": true
+      },
+      "+2": {
+        "next": "1",
+        "accept": false
+      },
+      "-1": {
+        "next": "0",
+        "accept": true
+      },
+      "-2": {
+        "next": "1",
+        "accept": false
+      }
+    },
+    "2": {
+      "+1": {
+        "next": "2",
+        "accept": false
+      },
+      "+2": {
+        "next": "2",
+        "accept": false
+      },
+      "-1": {
+        "next": "1",
+        "accept": true
+      },
+      "-2": {
+        "next": "0",
+        "accept": true
+      }
+    }
+  },
+  "depth": 3,
+  "seed": 481,
+  "samples": 12,
+  "sample_depth": 8,
+  "obligations": [
+    {
+      "id": "P1",
+      "kind": "partition",
+      "trace": [
+        "+2",
+        "+1"
+      ],
+      "req": "REQ-A"
+    },
+    {
+      "id": "B1",
+      "kind": "boundary",
+      "trace": [
+        "+1",
+        "+1"
+      ],
+      "req": "REQ-A"
+    },
+    {
+      "id": "B2",
+      "kind": "boundary",
+      "trace": [
+        "+1",
+        "+2"
+      ],
+      "req": "REQ-A"
+    },
+    {
+      "id": "C1",
+      "kind": "combination",
+      "trace": [
+        "+2",
+        "-1",
+        "-2"
+      ],
+      "req": "REQ-A"
+    },
+    {
+      "id": "T1",
+      "kind": "transition",
+      "trace": [
+        "+2",
+        "-2"
+      ],
+      "req": "REQ-A"
+    },
+    {
+      "id": "S1",
+      "kind": "sequence",
+      "trace": [
+        "+1",
+        "+2",
+        "-1"
+      ],
+      "req": "REQ-A"
+    },
+    {
+      "id": "F1",
+      "kind": "failure",
+      "trace": [
+        "-1"
+      ],
+      "req": "REQ-A"
+    }
+  ],
+  "checker": [
+    "python3",
+    "docs/examples/stock/check_stock.py"
+  ],
+  "checker_sha256": {
+    "docs/examples/stock/check_stock.py": "c5bf07198eabf0c612dc4cd4c86df338e95b5074d21e8b8952b155b92c059d33"
+  }
+}

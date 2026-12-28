@@ -1,0 +1,30 @@
+proveit-harness:
+  stage: test
+  image: python:3.12
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+  script:
+    - python3 -I .harness/tools/harness.py sync --check --root .
+
+change-description:
+  variables:
+    GIT_DEPTH: "0"
+  stage: test
+  image: python:3.12
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - git --version
+    - |
+      if [ -z "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-}" ]; then
+        git check-ref-format "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        target_repo=origin
+        if [ "$CI_PROJECT_PATH" != "$CI_MERGE_REQUEST_PROJECT_PATH" ]; then
+          target_repo="$CI_MERGE_REQUEST_PROJECT_URL.git"
+        fi
+        GIT_TERMINAL_PROMPT=0 git fetch --no-tags -- "$target_repo" "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        PROVEIT_TARGET_SHA=$(git rev-parse FETCH_HEAD)
+        export PROVEIT_TARGET_SHA
+      fi
+      python3 -I .harness/tools/description.py

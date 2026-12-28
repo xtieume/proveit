@@ -16,7 +16,7 @@ violating the spirit of the rules.**
 **Done is the script's exit code, not your judgement.** No "done" until `goalrun.py` exits 0
 on a current whole-ledger `--verify`, with `last_proof.whole_ledger_verified: true` and
 `proof_stale: false` in the selected run. Until then: "not yet" and the table. Git-ignored
-files do not stale a proof, except `.env`, `.env.*` and the patterns in `.goalrun-include`.
+files do not stale a proof, except `.env`, `.env.*` and negative patterns in `.goalrunignore` or legacy `.goalrun-include`.
 
 No exceptions — not "done pending X"; not "the check is flaky"; not "I ran it by hand"; not
 because the user said "just say yes"; not by editing a row until it turns green.
@@ -30,6 +30,7 @@ Read each one when the workflow calls for it, not upfront.
 | `references/run-context.md` | Before you create, resume, hand off or take over a run. A status question needs only `inspect` and the rule above. |
 | `references/ledger-design.md` | Writing or auditing ledger rows (step 4). |
 | `references/pressure-test.md` | `SKILL.md` changed materially and the pressure test must be re-run. |
+| `references/diagnosis.md` | Before expanding tests, or when the same blocker recurs. Run `python3 "$(dirname "$GOALRUN")/diagnose.py" "$RUN"` to compare evidence. Diagnosis cannot grant proof. |
 | `references/report.md` | The user asks for a report, for evidence (screenshots, videos, logs…), or for either in another language. |
 
 ## Setup
@@ -374,3 +375,54 @@ no table above it · "effectively done" · a check run by hand · editing a row'
 | "That red was just the other build racing it" | Maybe. A re-run with `--only` says so; your explanation does not. |
 | "Four rows, I'll write the breaks myself" | A reviewer steered one run into a break that mirrored its check. Only the sweep caught it. Hand `what` to someone who has not seen `check`. |
 | "The requirement changed, so I'll fix the row" | Backwards through the pipeline — spec, `docs-review`, `reqs.txt`, then the row. An edit starting in the ledger has no author but you. |
+
+## Coverage planning from an ordinary spec
+
+During Plan, keep the original Markdown or imported Notion/Slack content as
+the named run's spec. For instructions given in chat, save the original text
+as a source snapshot before compiling requirements. Preserve source locators
+and decisions. Use the existing collection workflow when retrieval is needed.
+
+The controller owns this step. It invokes `coverage-plan` with an empty
+requirement map before classifying the work. After docs-review creates the
+REQ list, classify every REQ and have testcase propose its obligations and
+witnesses before writing the adapter. Supply the completed plan to the same
+entrypoint. The user supplies business decisions when the source genuinely
+leaves them open. The controller generates the plan and tests without asking
+the user to write files or enable a gate.
+
+Keep requirements that cannot be exercised by the finite model in the
+normal ledger with a reason. A modeled requirement whose adapter or model
+could not be built is blocked, not reclassified to make a check pass. Use
+the [finite contract reference](references/contract-coverage.md) for the
+internal plan, adapter protocol and evidence levels. Named lint and whole
+verify check the plan. A changed spec requires reassessment, and stale
+checker pins require independent review. Explicit contract specs and older
+runs without a generated plan retain their original entrypoints.
+
+After case lint passes, derive one ledger row per current REQ. Each row
+names a runnable assertion and a source change that makes that assertion
+fail for a business reason. For a model, use an assertion scoped to the
+requirement's traces and independent of the implementation. Name the file
+the row ships when it changes. Use the owned `write-ledger` entrypoint
+described in the finite contract reference to validate and publish the rows.
+Run ledger lint and whole-run verify, including mutations. A successful
+adapter replay is intermediate evidence until whole-run verify yields DONE.
+
+Keep ownership across the testcase handoff. A first table or early lint
+output is a draft checkpoint. Start independent reviewers through the
+host, wait for their findings and drive the review rounds to completion.
+After testcase completion lint succeeds, finish the coverage plan,
+publish the generated ledger, run ledger lint and whole-run verification,
+and export the report. Checkpoint and pause only for an unresolved source
+decision, unavailable required evidence or a host failure that prevents
+continuation. A report must reflect the measured verdict.
+
+If a source question blocks one REQ, classify that REQ as blocked and
+explain the exact decision needed. Carry on with independent requirements:
+generate and review cases, build real checks and run the affected-free
+ledger subset. Keep blocked REQs in the canonical list. Where an observation
+is independent of the disputed detail, test the shared guarantee and state
+the projection in its evidence. Do not report a full audit or full-run DONE
+until all required decisions and checks are resolved. Use the partial report
+to name verified behaviors and unresolved claims.

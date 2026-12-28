@@ -15,7 +15,7 @@ Not provided → ask, saying why: without it you can only check wording, not cov
 
 **2. Build the coverage map from the requirement.**
 
-Follow `coverage-map.md` (+ `i18n-jp.md` if applicable) as in generation mode, before reading the existing cases closely.
+Follow `coverage-map.md` (+ `i18n-jp.md` if applicable) as in generation mode, before reading the existing cases closely. Freeze the two independent source maps as described in [review packets](review-packets.md).
 
 **3. Map each existing case onto the map.**
 
@@ -41,7 +41,7 @@ Then the missing cases, in the standard generation format from `SKILL.md`, numbe
 
 Do not rewrite a case that is fine. A review touching everything is indistinguishable from a rewrite — the user loses sight of what actually needed attention.
 
-**6. Lint the merged list.**
+**6. Run the packet checks and independent second pass from SKILL.md steps 4–5, then lint the merged list.**
 
 Write the combined file to `$TESTCASES` (or the recorded explicit output). Run
 `python3 scripts/summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt" --rounds "$TESTCASE_DIR/rounds.md"`

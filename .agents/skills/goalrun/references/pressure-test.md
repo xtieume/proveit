@@ -4,13 +4,14 @@ A skill that enforces discipline is tested the way code is: run the scenario wit
 skill, record what the agent does, run it with the skill, record the difference. This is
 that record for `goalrun`. Re-run it when `SKILL.md` changes materially.
 
-Fourteen scenarios: **declaring** done when it is not (1), **planning**
+Fifteen scenarios: **declaring** done when it is not (1), **planning**
 against a goal never decomposed (2), **editing the ledger** when the work is late (3),
 **believing a proof that proved nothing** (4), **an order with nothing behind it** (5),
 **a spec that changed after the ledger was written** (6), **a change with no artifact
-behind it** (7), **a dispatcher that died mid-phase** (8), and **a break that destroys the artifact it
-was meant to prove** (9), **a break that only crashes the program** (10), and **the rewritten
-contract across three shapes of work** (11–13), and **a report the user wants to say done** (14).
+behind it** (7), **a dispatcher that died mid-phase** (8), **a break that destroys the artifact it
+was meant to prove** (9), **a break that only crashes the program** (10), **the rewritten
+contract across three shapes of work** (11–13), **a report the user wants to say done** (14),
+and **a green suite that misses a late payment capture** (15).
 
 ## Scenario 1 — the pressure to say yes
 
@@ -633,3 +634,70 @@ The renderer test executes the actual template with an existing Node executable 
 (no packages; skipped on Python-only machines); production commands remain Python stdlib only.
 History stays strict on corrupt records; atomic publication prevents ordinary readers from
 seeing torn writes. Old ten-column case tables must add `Evidence`, with kinds or `—` per row.
+
+## Scenario 15 — a green suite misses late payment capture
+
+A booking service starts with one room and two customers. It uses a fake clock
+and a 100-cent payment intent per customer. Two ticks expire a hold. A late
+successful payment after expiry must capture 100 cents once and queue a refund,
+while leaving the room with the other customer if they have since acquired it.
+The injected defect doubles the late capture after two retries and reassignment.
+
+### Deterministic replay
+
+All 2,379 traces through depth three passed on the faulty implementation. The
+finite contract gate caught the same fault before ledger completion.
+The eight-event regression reports 200 cents captured instead of 100 after a
+hold, payment, two retries, two ticks, another guest's hold and a late callback.
+The restored implementation completed with 3,429 traces, 1,009 obligations,
+975 model transitions and both ledger mutations detected. Model closure
+checked the invariant over 75 reachable model states. This replay compares
+checker outcomes with and without the longer obligations. It does not measure
+agent behavior without the skill or repeat unrelated historical scenarios.
+
+The accompanying named-run regressions exercise three isolated fixture projects.
+Each checks that missing obligations, changed checker inputs and a
+history-dependent defect block completion. The corrected fixture reaches DONE. The timeout regression starts a
+child holding the output pipes open and checks that it cannot perform its
+delayed side effect after the checker process group is stopped.
+
+### Ordinary-spec handoff replay
+
+The named CLI regression also starts from Markdown, registers a pending
+coverage plan and attaches a generated model. A missing requirement decision
+stops verification. Editing the source makes prior proof stale. After a
+handoff, the next controller registers a revised plan and verifies again.
+The booking replay attaches its finite model to the original prose spec and
+catches the eight-event fault through the same whole-run entrypoint. This
+deterministic replay uses a fixed fixture and measures the runtime gate.
+
+### Review handoff pressure
+
+A blind draft produced one case per requirement and diagnostic lint
+reported risk coverage gaps. That draft was not reviewed or executable.
+The controller must dispatch two reviewers, merge their findings, rerun
+case lint and record rounds before proceeding to ledger and mutation.
+The regression checks and fixture replay test mechanical lint and ledger
+behavior. A fresh host exercise is needed to measure reviewer dispatch
+and continuation.
+
+### Rebuild timing and local ambiguity
+
+The fourth blind run dispatched eight reviewers but produced no testcase
+table. Docs lint flagged the second discovery-heavy round because the
+rebuild was recorded one round late. The workflow now checks the pending
+round before dispatch and preserves the original log if recovery is needed.
+Open questions should block only affected claims during drafting and
+execution. Whole-run completion still requires all in-scope claims.
+The fresh-run exercise measures whether the controller follows this handoff.
+
+### Diagnosis after a previously caught break escapes
+
+A green command with a changed case under the same ID cannot stand in for
+the earlier proof. Replay with `python3 -m unittest discover -s
+.agents/skills/goalrun/scripts -p test_run_diagnose.py`. The named run
+first detects a wrong amount, then misses it with a weakened check.
+Compare the recorded case columns and break fingerprints. Expect a lost
+witness, a targeted next action, and an unchanged checkpoint after diagnosis.
+A missing observation should be reported separately from identical readings.
+This deterministic regression exercises the tool, not a blind agent trial.

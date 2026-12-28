@@ -1,0 +1,4 @@
+{
+  "trace": ["0:hold", "0:pay", "0:retry", "0:retry", "tick", "tick", "1:hold", "0:capture"],
+  "captured_cents": {"expected": 100, "mutant": 200}
+}

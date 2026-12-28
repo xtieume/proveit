@@ -1,0 +1,600 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+class HarnessTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.profile = self.root / ".harness/index.json"
+        self.specs = self.root / "docs/specs"
+
+    def cli(self, *args, code=0):
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                                 *args, "--root", str(self.root)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def put(self, path, data=""):
+        dest = self.root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(data)
+        return dest
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_preserve_disabled_and_configured_hooks(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup")
+        hook = self.root / ".git/hooks/pre-push"
+        data = hook.read_bytes().replace(b"\n", b"\r\n")
+        hook.write_bytes(data)
+        hook.chmod(0o644)
+        self.cli("setup")
+        self.assertEqual(hook.read_bytes(), data)
+        self.assertEqual(hook.stat().st_mode & 0o777, 0o644)
+        hook.chmod(0o755)
+        self.cli("setup")
+        self.assertNotIn(b"\r", hook.read_bytes())
+        with tempfile.TemporaryDirectory() as shared:
+            subprocess.run(["git", "config", "core.hooksPath", shared], cwd=self.root, check=True)
+            target = Path(shared) / "pre-push"
+            target.write_bytes(data)
+            target.chmod(0o755)
+            self.cli("setup")
+            self.assertEqual(target.read_bytes(), data)
+
+    def test_instruction_policy(self):
+        entry = self.put("AGENTS.md", "First\nSecond\nThird\n")
+        self.cli("setup")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["entry_limits"] = {"AGENTS.md": 2}
+        data["skill_lint"]["enabled"] = True
+        profile.write_text(json.dumps(data))
+        self.assertIn("AGENTS.md: 3 lines exceeds limit 2", self.cli("sync", "--check", code=2))
+        entry.write_text("First\nSecond\n")
+        skill = self.put(".agents/skills/custom/SKILL.md",
+                         "---\nname: wrong\ndescription: Valid.\n---\n[Guide](guide.md)\n")
+        self.assertIn("expected matching name", self.cli("sync", code=2))
+        skill.write_bytes(skill.read_text().replace("wrong", "custom").replace("\n", "\r\n").encode())
+        self.assertIn("broken local link", self.cli("sync", code=2))
+        self.put(".agents/skills/custom/guide.md", "Local guide.\n")
+        for invalid in (">", "[]", "# Comment only"):
+            self.put(".agents/skills/custom/SKILL.md",
+                     f"---\nname: custom # Valid comment\ndescription: {invalid}\n---\nGuide.\n")
+            self.assertIn("expected matching name", self.cli("sync", code=2))
+        self.put(".agents/skills/custom/SKILL.md",
+                 "---\nname: custom # Valid comment\ndescription: Valid.\n---\n[Guide][guide]\n\n[guide]:\nmissing.md\n")
+        self.assertIn("broken local link", self.cli("sync", code=2))
+        skill.write_text(skill.read_text().replace("missing.md", "guide.md"))
+        self.cli("sync")
+        self.cli("sync", "--check")
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX hook execution")
+    def test_upgrade_stock_delivery_hook(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup")
+        source = self.root / ".githooks/pre-push"
+        hook = self.root / ".git/hooks/pre-push"
+        old = source.read_bytes().replace(
+            b'exec python3 -I .harness/tools/push.py --delivery -- "$1"',
+            b'python3 -I .harness/tools/harness.py sync --check --root .\n'
+            b'exec python3 -I .harness/tools/push.py "$1"')
+        self.assertNotEqual(source.read_bytes(), old)
+        hook.write_bytes(old)
+        self.cli("setup")
+        self.assertEqual(source.read_bytes(), hook.read_bytes())
+
+    def test_crlf_checkout(self):
+        self.put("package.json", '{}\n')
+        self.put(".agents/skills/custom/SKILL.md", "# Custom\n")
+        self.cli("setup")
+        self.cli("feature", "--title", "Portable")
+        for path in self.root.rglob("*"):
+            if path.is_file():
+                path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        self.cli("sync", "--check")
+        self.cli("setup", "--check")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup", "--check", code=1)
+        self.put(".gitattributes", "*.txt text")
+        self.cli("setup")
+        for name in ("scripts/harness", ".githooks/pre-push", ".git/hooks/pre-push"):
+            self.assertNotIn(b"\r", (self.root / name).read_bytes())
+        for name in ("scripts/harness", ".githooks/pre-push"):
+            self.assertIn("/" + name + " text eol=lf", (self.root / ".gitattributes").read_text())
+        self.assertTrue((self.root / ".gitattributes").read_text().startswith("*.txt text"))
+        self.cli("setup", "--check")
+        self.put(".githooks/pre-push", "changed\r\n")
+        self.assertIn("pre-push", self.cli("sync", "--check", code=2))
+
+    def test_push_tag_and_gate_timeout(self):
+        import time
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+        git("init", "-q")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.test")
+        remote = self.root / ".git/empty.git"
+        git("init", "--bare", "-q", str(remote))
+        self.cli("setup")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["gates"]["pre-push"] = []
+        profile.write_text(json.dumps(data))
+        git("add", ".")
+        git("commit", "-qm", "base")
+        git("tag", "-a", "demo", "-m", "demo")
+        def push(ref):
+            sha = git("rev-parse", ref)
+            update = f"{ref} {sha} refs/tags/demo {'0' * len(sha)}\n"
+            return subprocess.run([sys.executable, str(Path(__file__).with_name("push.py")), str(remote)],
+                                  cwd=self.root, input=update, capture_output=True, text=True)
+        result = push("refs/tags/demo")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        child = 'import time; time.sleep(1.5); open("leak", "w").close()'
+        parent = f'import subprocess,sys,time; subprocess.Popen([sys.executable,"-c",{child!r}]); time.sleep(10)'
+        data["checks"] = {"slow": {"argv": [sys.executable, "-c", parent], "timeout": 1}}
+        data["gates"]["pre-push"] = data["gates"]["test"] = ["slow"]
+        profile.write_text(json.dumps(data))
+        git("commit", "-qam", "slow checks")
+        self.assertIn("clean HEAD", push("refs/tags/demo").stderr)
+        self.assertIn("timed out", push("HEAD").stderr)
+        code = subprocess.call([sys.executable, str(Path(__file__).with_name("gates.py")), "test"], cwd=self.root)
+        self.assertEqual(code, 124)
+        time.sleep(1)
+        self.assertFalse((self.root / "leak").exists())
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX SIGINT")
+    def test_interrupt_stops_check_tree(self):
+        import signal
+        import time
+        self.cli("setup")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        worker = 'import time; open("ready","w").close(); time.sleep(1); open("leak","w").close()'
+        check = f'import subprocess,sys; subprocess.call([sys.executable,"-c",{worker!r}])'
+        data["checks"] = {"slow": {"argv": [sys.executable, "-c", check], "timeout": 10}}
+        data["gates"]["test"] = ["slow"]
+        profile.write_text(json.dumps(data))
+        with subprocess.Popen([sys.executable, str(Path(__file__).with_name("gates.py")), "test"],
+                              cwd=self.root, stderr=subprocess.DEVNULL) as controller:
+            deadline = time.monotonic() + 5
+            while not (self.root / "ready").exists():
+                self.assertIsNone(controller.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.02)
+            controller.send_signal(signal.SIGINT)
+            self.assertIn(controller.wait(timeout=5), (-signal.SIGINT, 130))
+        time.sleep(1.1)
+        self.assertFalse((self.root / "leak").exists())
+
+    def test_one_request_setup(self):
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        self.cli("setup", "--check", code=1)
+        self.assertFalse(self.profile.exists())
+        self.cli("setup")
+        self.assertIn(".testcases/runs/", (self.root / ".gitignore").read_text())
+        for name in (".testcases/goalrun.lock", ".testcases/runs/demo/manifest.json"):
+            subprocess.run(["git", "check-ignore", "-q", name], cwd=self.root, check=True)
+        hook = self.root / ".git/hooks/pre-push"
+        self.assertEqual(hook.read_bytes(), (self.root / ".githooks/pre-push").read_bytes())
+        hook.write_text("custom")
+        self.assertIn("review active pre-push", self.cli("setup"))
+        self.assertEqual(hook.read_text(), "custom")
+        self.cli("setup", "--check")
+
+    def test_empty_and_repeat(self):
+        self.cli("sync", "--check", code=1)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.cli("init")
+        before = self.profile.stat().st_mtime_ns
+        self.cli("sync")
+        self.cli("sync", "--check")
+        self.assertEqual(before, self.profile.stat().st_mtime_ns)
+        self.assertTrue((self.specs / "_template.md").exists())
+        self.assertFalse(list(self.specs.glob("F-*")))
+
+    def test_full_lifecycle(self):
+        self.put("api/go.mod", "module sample")
+        self.put("core/pyproject.toml")
+        self.cli("init", "--platform", "both")
+        data = json.loads(self.profile.read_bytes())
+        self.assertEqual(len(data["workflow"]["rules"]), 9)
+        self.assertEqual(set(data["workflow"]["skills"]), {
+            "define-feature", "plan-feature", "implement-feature", "write-tests",
+            "verify-feature", "review-code", "fix-review", "open-pr", "monitor-ci",
+            "release", "maintain-harness"})
+        guide = self.root / ".harness/workflow.md"
+        for role, entry in data["skills"].items():
+            text = (self.root / entry["path"]).read_text()
+            for heading in ("Inputs", "Procedure", "Handoff", "On failure"):
+                self.assertIn("## " + heading, text)
+            self.assertIn(entry["path"], guide.read_text())
+        review = (self.root / data["skills"]["review-code"]["path"]).read_text()
+        for term in ("code-review-expert", "P0", "P3", "REQUEST_CHANGES", "HEAD SHA"):
+            self.assertIn(term, review)
+        self.assertIn("core", guide.read_text())
+        self.assertIn("api", guide.read_text())
+        self.assertIn("15", (self.root / data["skills"]["open-pr"]["path"]).read_text())
+        self.cli("sync", "--check")
+        guide.write_text("local work")
+        self.cli("sync", code=2)
+        self.assertEqual(guide.read_text(), "local work")
+
+    def test_verifier_handoff(self):
+        self.cli("setup")
+        folder = self.root / ".agents/skills"
+        create = (folder / "define-feature/SKILL.md").read_text()
+        for key in ('init "$GOALRUN_RUN"', 'resume "$GOALRUN_RUN"', 'reqs.txt',
+                    'GOALRUN_TOKEN', 'allowed_paths', 'F-0001-r2', 'plan-feature'):
+            self.assertIn(key, create)
+        verify = (folder / "verify-feature/SKILL.md").read_text()
+        for key in ("write-ledger", "--lint-ledger", "whole_ledger_verified", "proof_stale"):
+            self.assertIn(key, verify)
+        self.cli("sync", "--check")
+
+    def test_standalone_implementation(self):
+        self.put("pyproject.toml", '[project]\nname="shop"')
+        self.cli("setup")
+        path = self.root / ".agents/skills/implement-feature/SKILL.md"
+        text = path.read_text()
+        for key in ('init "$GOALRUN_RUN"', 'resume "$GOALRUN_RUN"', 'write-ledger',
+                    'whole_ledger_verified', 'proof_stale', 'scripts/harness verify',
+                    'pytest', 'gh pr create', 'Base branch: main'):
+            self.assertIn(key, text)
+        self.assertLess(text.index('init "$GOALRUN_RUN"'), text.index("Implement the smallest"))
+        self.put(".harness/implementation.md", "Run shop checks before review")
+        self.cli("sync")
+        self.assertIn("Run shop checks before review", path.read_text())
+        self.assertIn('init "$GOALRUN_RUN"', path.read_text())
+        self.cli("sync", "--check")
+        self.put(".harness/verify.sh", "#!/bin/sh\nexec custom-check\n")
+        self.cli("sync")
+        self.assertNotIn("GOALRUN_TOKEN", path.read_text())
+        self.cli("sync", "--check")
+
+    def test_authored_legacy_role(self):
+        path = self.put(".agents/skills/create-feature/SKILL.md", "Keep approval policy")
+        self.cli("setup")
+        self.assertIn("Keep approval policy", path.read_text())
+        data = json.loads(self.profile.read_bytes())
+        self.assertEqual(data["workflow"]["skills"]["define-feature"], "create-feature")
+        self.cli("sync", "--check")
+
+    def test_template_inventory(self):
+        assets = Path(__file__).resolve().parents[1] / "assets"
+        self.cli("setup")
+        for kind, pattern, count in (("skills", "*/SKILL.md", 11), ("rules", "*.md", 9)):
+            files = list((assets / kind).glob(pattern))
+            self.assertEqual(len(files), count)
+            for source in files:
+                target = self.root / ".agents" / source.relative_to(assets)
+                self.assertTrue(target.is_file())
+                if source.parent.name != "implement-feature":
+                    self.assertEqual(source.read_bytes(), target.read_bytes())
+        self.cli("sync", "--check")
+
+    def test_feature_names(self):
+        self.cli("setup")
+        skills = self.root / ".agents/skills"
+        self.assertFalse((skills / "create-feature").exists())
+        body = (skills / "implement-feature/SKILL.md").read_text()
+        self.assertIn("define-feature", body)
+        self.assertIn("existing", body)
+        self.assertEqual(len(list(skills.glob("*/SKILL.md"))), 11)
+
+    def test_delivery_route(self):
+        self.put(".agents/skills/verify-done/SKILL.md", "Keep signed checks")
+        self.put(".harness/bindings.json", json.dumps({"skills": {"verify-feature": "verify-done"}}))
+        self.cli("setup")
+        data = json.loads(self.profile.read_bytes())
+        body = (self.root / data["skills"]["implement-feature"]["path"]).read_text()
+        self.assertIn("implement, add", body)
+        self.assertLess(body.index("write-tests"), body.index("Implement the smallest"))
+        for key in ("fix-review", "open-pr", "monitor-ci", "15 sections", "approval"):
+            self.assertIn(key, body)
+        guide = (self.root / ".harness/workflow.md").read_text()
+        self.assertIn("verify-feature: verify-done", guide)
+        self.assertIn("Implement the smallest", guide)
+        self.cli("sync", "--check")
+
+    def test_bound_implementation(self):
+        role = self.put(".claude/skills/build-change/SKILL.md", "Keep local approval")
+        self.put(".harness/bindings.json", json.dumps({"skills": {"implement-feature": "build-change"}}))
+        self.cli("setup")
+        body = role.read_text()
+        self.assertTrue(body.startswith("Keep local approval"))
+        self.assertLess(body.index("Commit the final tracked files"), body.index("write-ledger"))
+        self.assertIn("Compare HEAD with the verified commit", body)
+        self.assertIn("monitor-ci", body)
+        self.cli("setup")
+        self.assertEqual(body, role.read_text())
+
+    def test_existing_workflow(self):
+        verify = self.put(".claude/skills/project-check/SKILL.md", "local verification")
+        self.put(".claude/rules/custom.md", "project rules")
+        self.put(".harness/bindings.json", json.dumps({"skills": {"verify-feature": "project-check"}}))
+        self.cli("feature", "--title", "Audit")
+        data = json.loads(self.profile.read_bytes())
+        self.assertNotIn("verify-feature", data["skills"])
+        self.assertIn("project-check", data["features"]["F-0001"]["skills"])
+        self.assertTrue(verify.read_text().startswith("local verification"))
+        self.assertIn("Role: verify-feature", verify.read_text())
+        pr = self.root / ".claude/skills/open-pr/SKILL.md"
+        pr.write_text("local procedure")
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        self.cli("sync", "--check")
+        self.assertTrue(pr.read_text().startswith("local procedure"))
+        verify.unlink()
+        self.cli("sync", code=2)
+        self.assertFalse(verify.exists())
+
+    def test_sync_agent_blocks(self):
+        rule = self.put(".agents/rules/custom.md", "local guidance")
+        skill = self.put(".agents/skills/open-pr/SKILL.md", "local steps")
+        self.cli("init")
+        self.put("api/go.mod", "module example")
+        self.cli("sync-agents", "--check", code=1)
+        self.assertNotIn("Languages: go", rule.read_text())
+        self.cli("sync-agents")
+        self.cli("sync-agents", "--check")
+        for path in (rule, skill):
+            self.assertIn("Languages: go", path.read_text())
+            self.assertEqual(path.read_text().count("<!-- harness:begin -->"), 1)
+        edited = skill.read_text().replace("Languages: go", "hand edit")
+        skill.write_text(edited)
+        self.cli("sync-agents", code=2)
+        self.assertEqual(skill.read_text(), edited)
+
+    def test_unknown_binding(self):
+        self.put(".harness/bindings.json", '{"skills":{"unknown":"other"}}')
+        self.cli("init", code=2)
+        self.assertFalse(self.profile.exists())
+
+    def test_polyglot_and_drift(self):
+        for name in ["api/go.mod", "app/pubspec.yaml", "test/Tests.csproj", "core/pyproject.toml",
+                     "node_modules/ignore/go.mod"]:
+            self.put(name)
+        self.put("web/package.json", '{"devDependencies":{"vitest":"1","@playwright/test":"1"}}')
+        self.put("web/pnpm-lock.yaml")
+        self.cli("init")
+        data = self.profile.read_text()
+        for expected in ["go", "dart", "dotnet", "pytest", "pnpm", "vitest", "playwright"]:
+            self.assertIn(expected, data)
+        self.assertNotIn("ignore", data)
+        self.put("api/go.mod", "module x")
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        self.assertNotEqual(self.profile.read_text(), data)
+
+    def test_existing_profiles(self):
+        raw = json.dumps({"checks":{"api":{"cwd":"api","argv":["custom"]}},
+                          "verification":{"runners":{"xunit":{"cwd":"backend","argv":["dotnet"]}}}})
+        local = self.put(".harness/profile.json", raw)
+        self.put("api/go.mod")
+        self.cli("init")
+        data = self.profile.read_text()
+        self.assertIn("checks.api", data)
+        self.assertIn("verification.runners.xunit", data)
+        self.assertIn("missing-directory", data)
+        self.assertEqual(local.read_text(), raw)
+
+    def test_generated_profile(self):
+        self.cli("init")
+        path = self.root / ".harness/profile.json"
+        self.assertEqual(json.loads(path.read_bytes())["checks"], {})
+        self.put("api/go.mod", "module sample")
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        config = json.loads(path.read_bytes())
+        key = next(iter(config["checks"]))
+        self.assertEqual(config["checks"][key]["argv"][:2], ["go", "test"])
+        config["checks"][key]["argv"] = ["custom"]
+        path.write_text(json.dumps(config))
+        self.cli("sync")
+        self.put("core/pyproject.toml")
+        self.cli("sync")
+        checks = json.loads(path.read_bytes())["checks"]
+        self.assertEqual(checks[key]["argv"], ["custom"])
+        config = json.loads(path.read_bytes())
+        self.assertEqual(set(config["gates"]["test"]), set(checks))
+        config["gates"]["test"] = [key]
+        path.write_text(json.dumps(config))
+        self.cli("sync")
+        self.put("other/go.mod", "module other")
+        self.cli("sync")
+        self.assertEqual(json.loads(path.read_bytes())["gates"]["test"], [key])
+        self.assertTrue(any("pytest" in check["argv"] for check in checks.values()))
+        self.cli("sync", "--check")
+        path.unlink()
+        self.cli("sync", code=2)
+        self.assertFalse(path.exists())
+
+    def test_browser_extension(self):
+        self.put("manifest.json", '{"manifest_version":3,"name":"Demo"}')
+        self.put("tests/messages.test.cjs")
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        check = next(iter(json.loads(profile.read_bytes())["checks"].values()))
+        self.assertEqual(check["argv"], ["node", "--test", "tests/messages.test.cjs"])
+        self.put("tests/ui.test.cjs")
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        self.assertIn("tests/ui.test.cjs", profile.read_text())
+
+    def test_feature_registry(self):
+        self.cli("feature", "--title", "Reserve")
+        record = self.root / ".harness/features/F-0001/feature.json"
+        data = json.loads(record.read_bytes())
+        self.assertEqual(data["acceptance"], ["REQ-0001-01"])
+        self.assertEqual(data["behavior"], "Reserve")
+        self.assertEqual(data["spec"], "docs/specs/F-0001/spec.md")
+        data["behavior"] = "custom"
+        record.write_text(json.dumps(data))
+        spec = self.root / data["spec"]
+        spec.write_text(spec.read_text().replace("revision: 1", "revision: 2")
+                        .replace("REQ-0001-01", "REQ-0001-02"))
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        data = json.loads(record.read_bytes())
+        self.assertEqual(data["behavior"], "custom")
+        self.assertEqual(data["revision"], 2)
+        self.assertEqual(data["acceptance"], ["REQ-0001-02"])
+        for field, value in (("spec", "../wrong"), ("required_checks", ["missing"]),
+                             ("dependencies", ["F-0002"]), ("dependencies", ["F-0001"]),
+                             ("acceptance", ["REQ-0001-03"]), ("revision", 3)):
+            record.write_text(json.dumps({**data, field: value}))
+            self.cli("sync", code=2)
+        record.write_text(json.dumps(data))
+        self.cli("feature", "--title", "Cancel")
+        self.cli("sync", "--check")
+        self.put(".harness/features/F-0003/feature.json", "{}")
+        self.cli("sync", code=2)
+
+    def test_registry_dependencies_and_front_matter(self):
+        self.put(".harness/profile.json", '{"checks":{"api":{"argv":["test"]}}}')
+        self.cli("feature", "--title", "Hold")
+        self.cli("feature", "--title", "Capture")
+        folder = self.root / ".harness/features"
+        first = folder / "F-0001/feature.json"
+        second = folder / "F-0002/feature.json"
+        spec = self.specs / "F-0002/spec.md"
+        spec.write_text(spec.read_text().replace("revision: 1", "revision: 2")
+                        .replace("required_checks: []", "required_checks: [api]")
+                        .replace("allowed_paths: []", "allowed_paths:\n  - src/**")
+                        .replace("risk: low", "risk: medium\ndependencies: [F-0001]"))
+        self.cli("sync")
+        entry = json.loads(second.read_bytes())
+        self.assertEqual(entry["allowed_paths"], ["src/**"])
+        self.assertEqual(entry["required_checks"], ["api"])
+        self.assertEqual(entry["risk"], "medium")
+        self.assertEqual(entry["dependencies"], ["F-0001"])
+        first.write_text(json.dumps({**json.loads(first.read_bytes()), "dependencies": ["F-0002"]}))
+        self.assertIn("cycle", self.cli("sync", code=2))
+
+    def test_instruction_links(self):
+        self.cli("feature", "--title", "Inventory")
+        item = json.loads(self.profile.read_bytes())["features"]["F-0001"]
+        self.assertIn("verify-feature", item["skills"])
+        self.assertIn("06-code-review", item["rules"])
+        file = self.root / ".harness/features/F-0001/feature.json"
+        data = json.loads(file.read_bytes())
+        data["skills"] = ["absent"]
+        file.write_text(json.dumps(data))
+        self.cli("sync", code=2)
+
+    def test_authored_plan(self):
+        self.cli("feature", "--title", "Reservation")
+        folder = self.root / ".harness/features/F-0001"
+        plan = folder / "plan.md"
+        self.assertIn("Rollback", plan.read_text())
+        plan.write_text("Keep the booking rollback procedure")
+        self.cli("sync")
+        spec = self.specs / "F-0001/spec.md"
+        spec.write_text(spec.read_text().replace("revision: 1", "revision: 2"))
+        self.cli("sync")
+        self.assertEqual(plan.read_text(), "Keep the booking rollback procedure")
+        for name in ("plan.md", "decisions.md", "evidence/README.md"):
+            path = folder / name
+            data = path.read_bytes()
+            path.unlink()
+            self.cli("sync", code=2)
+            path.write_bytes(data)
+        self.cli("sync", "--check")
+
+    def test_feature_bundle(self):
+        self.cli("feature", "--title", "Booking")
+        folder = self.root / ".harness/features/F-0001"
+        spec = self.specs / "F-0001/spec.md"
+        for name in ("requirements.md", "testcases.md", "decisions.md", "dependencies.json",
+                     "history.md", "evidence/README.md"):
+            self.assertTrue((folder / name).is_file(), name)
+        (folder / "decisions.md").write_text("Manual decision")
+        (folder / "evidence/run.md").write_text("Archived")
+        spec.write_text(spec.read_text().replace("revision: 1", "revision: 2")
+                        .replace("## Test cases", "## Test cases\n\nCase B"))
+        self.cli("sync", "--check", code=1)
+        self.cli("sync")
+        self.cli("sync", "--check")
+        self.assertIn("Case B", (folder / "testcases.md").read_text())
+        self.assertNotIn("Case B", (folder / "requirements.md").read_text())
+        self.assertEqual((folder / "decisions.md").read_text(), "Manual decision")
+        self.assertEqual((folder / "evidence/run.md").read_text(), "Archived")
+        self.assertEqual((folder / "history.md").read_text().count("## r2"), 1)
+        (folder / "requirements.md").write_text("manual")
+        self.cli("sync", code=2)
+        self.assertEqual((folder / "requirements.md").read_text(), "manual")
+
+    def test_manual(self):
+        self.cli("init")
+        self.profile.write_text('{"edited":true}')
+        self.cli("sync", code=2)
+        self.assertEqual(self.profile.read_text(), '{"edited":true}')
+
+    def test_feature(self):
+        old = self.put("docs/specs/F-0001.md", "keep")
+        self.cli("feature", "--title", "A new room")
+        new = self.specs / "F-0002/spec.md"
+        for line in ["revision: 1", "REQ-0002-01", "A new room"]:
+            self.assertIn(line, new.read_text())
+        self.cli("feature", "--id", "F-0001", "--title", "A", code=2)
+        self.assertEqual(old.read_text(), "keep")
+        self.put("docs/specs/F-0002.md")
+        self.cli("sync", code=2)
+
+    def test_conflicting_locks_no_guess(self):
+        self.put("web/package-lock.json")
+        self.put("web/pnpm-lock.yaml")
+        self.put("web/package.json", '{"scripts":{"test":"exit 0"}}')
+        self.cli("sync")
+        item = json.loads(self.profile.read_text())["modules"][0]
+        self.assertEqual(item["status"], "resolve-package-manager")
+        self.assertEqual(item["fallback_argv"], [])
+
+    def test_existing_template_and_feature_check(self):
+        src = '---\nid: F-0000\ntitle: "initial"\nrevision: 1\n---\ncustom REQ-0000-01'
+        path = self.put("docs/specs/_template.md", src)
+        args = ["feature", "--title", 'Room "A"', "--id", "F-0042"]
+        self.cli(*args, "--check", code=1)
+        draft = self.specs / "F-0042/spec.md"
+        self.assertFalse(draft.exists())
+        self.cli(*args)
+        self.assertIn("custom REQ-0042-01", draft.read_text())
+        self.assertEqual(path.read_text(), src)
+        self.assertEqual(json.loads(draft.read_text().splitlines()[2][7:]), 'Room "A"')
+
+    def test_invalid_id_and_profile_do_not_publish(self):
+        self.cli("feature", "--id", "../unexpected", "--title", "room", code=2)
+        self.assertFalse(self.profile.exists())
+        self.put(".harness/profile.json", '{"checks":{"unit":{"cwd":"../external"}}}')
+        self.cli("init", code=2)
+        self.assertFalse(self.profile.exists())
+
+    def test_no_link_writes(self):
+        with tempfile.TemporaryDirectory() as other:
+            (self.root / "docs").symlink_to(other)
+            self.cli("feature", "--title", "A", code=2)
+            self.assertEqual(list(Path(other).iterdir()), [])
+
+    def test_template_gitignore_covers_setup_patterns(self):
+        # Copying the shipped template set then running `init` must leave no
+        # ignore gap that `setup` would have filled; otherwise the run lock
+        # stays untracked and the pre-push clean check blocks the push.
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup")
+        injected = set((self.root / ".gitignore").read_text().split())
+        template = Path(__file__).parents[1] / "assets/proveit/.gitignore"
+        shipped = set(template.read_text().split())
+        self.assertLessEqual(injected, shipped,
+                             f"template .gitignore misses setup patterns: {injected - shipped}")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,6 +9,7 @@ evidence kinds `testcases.md` declares for them, and the files the checks left i
 test case has and lacks. A language other than English reads `translations.<lang>.json`; the
 strings nobody has translated yet are written there empty, and shown in English meanwhile.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -124,7 +125,7 @@ def _cells(line):
     return [c.strip() for c in line.strip().strip('|').split('|')]
 
 
-def read_cases(path):
+def read_cases(path, signatures=None):
     """{TC id: {'req', 'evidence': [kinds]}}, read the way testcase's summarize.py reads tables:
     every table with a Priority column, else the biggest table with ID and Req columns. An
     auxiliary ID/Req table (a coverage map) never replaces the cases; a live ID twice is an error."""
@@ -152,6 +153,9 @@ def read_cases(path):
                 continue
             if tc in cases:
                 raise ValueError(f'{path}: duplicate test case ID {tc} — every live case needs its own ID')
+            if signatures is not None:
+                signatures[tc] = {key: hashlib.sha256(value.encode()).hexdigest()
+                                  for key, value in row.items() if key != 'id'}
             kinds = [k.strip().upper() for k in re.split(r'[,;/+]', row.get('evidence', ''))]
             cases[tc] = {'req': row.get('req', ''), 'evidence': [k for k in kinds if k.lower() not in NO_EVIDENCE]}
     return cases
@@ -168,8 +172,12 @@ def _engine_read(read, path):
         raise ValueError(str(e)) from e
 
 
-def read_ledger(path):
-    return [[r.id, r.what, r.check.startswith('MANUAL:')] for r in _engine_read(goalrun.load, path)]
+def read_ledger(path, mutations=None):
+    rows = _engine_read(goalrun.load, path)
+    if mutations is not None:
+        mutations.update({r.id: hashlib.sha256(r.brk.encode()).hexdigest() for r in rows
+                          if r.brk and not r.check.startswith('MANUAL:')})
+    return [[r.id, r.what, r.check.startswith('MANUAL:')] for r in rows]
 
 
 def read_reqs(path):
@@ -204,9 +212,10 @@ def record(view, result, root, safe=None):
     is_only = result['only_scope'] is not None if 'only_scope' in result else has_flag('--only')
     subset_verify = (bool(result['verify_scope']) if 'verify_scope' in result
                      else has_flag('--verify') and not result.get('whole_ledger_verified'))
-    ledger = read_ledger(os.path.join(paths['goalrun_dir'], 'ledger.tsv'))
+    signatures, mutations = {}, {}
+    ledger = read_ledger(os.path.join(paths['goalrun_dir'], 'ledger.tsv'), mutations)
     reqs = read_reqs(os.path.join(paths['goalrun_dir'], 'reqs.txt'))
-    cases = read_cases(paths['testcases'])
+    cases = read_cases(paths['testcases'], signatures)
     covered = {False: set(), True: set()}
     for row_entry in ledger:
         covered[bool(row_entry[2])].update(r.casefold() for r in _reqs_of(row_entry[0], row_entry[1], reqs))
@@ -222,6 +231,7 @@ def record(view, result, root, safe=None):
              'fingerprint': result.get('fingerprint'), 'inputs_changed': result.get('inputs_changed', False),
              'rows': {k: v.get('status') for k, v in (result.get('rows') or {}).items()},
              'goal': view.get('manifest', {}).get('goal') or view.get('goal') or '',
+             'case_fields': signatures, 'mutations': mutations,
              'ledger': ledger, 'reqs': reqs, 'cases': cases}
     return Store(root).reports(run_dir, safe).record(entry, KEEP_RUNS, manual_tcs=manual_tcs)
 
