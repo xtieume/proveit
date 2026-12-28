@@ -18,7 +18,7 @@
   "dependencies": [],
   "id": "F-0002",
   "required_checks": [],
-  "revision": 2,
+  "revision": 3,
   "risk": "low",
   "spec": "docs/specs/F-0002/spec.md"
 }
