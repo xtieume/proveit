@@ -422,7 +422,11 @@ def reconcile_coexist(root, args, profile_path):
             {"schema": 1, "checks": {}}, platform, discover(root)["modules"], {})
         profile["discovery"] = "manual"
         profile["project"]["name"] = root.name
-        profile["verification"]["adapter"] = f"{folder}/verify.sh"
+        adapter = f"{folder}/verify.sh"
+        profile["verification"]["adapter"] = adapter
+        if not local(root, adapter).exists():    # Owned by the project from here on, like a regular install.
+            changes[local(root, adapter)] = (source.parents[1] / "assets/adapters/goalrun.sh").read_bytes().replace(
+                b".harness/tools/", f"{folder}/tools/".encode())
         profile["guard"]["protected_files"] = [f"{folder}/**"]
         raw = encode(profile)
         changes[profile_path] = raw
@@ -554,7 +558,12 @@ def prepare_profile(root, old, changes, platform):
     else:
         if path.relative_to(root).as_posix() in old.get("inputs", {}):
             raise ValueError("missing project profile; restore it before syncing")
-        profile = {"schema": 1, "discovery": "auto", "checks": {}}
+        profile = {"schema": 1, "discovery": "auto", "checks": {}, "entry_limits": {}}
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            # A longer existing file must not block setup. Its current length becomes the limit.
+            entry = local(root, name)
+            lines = len(entry.read_text(encoding="utf8").splitlines()) if entry.is_file() else 0
+            profile["entry_limits"][name] = max(200, lines)
     checks = profile["checks"]
     generated = {}
     for name, signature in old.get("generated_checks", {}).items():
@@ -568,6 +577,9 @@ def prepare_profile(root, old, changes, platform):
                 generated[name] = digest(encode(checks[name]))
     policy = runpy.run_path(str(Path(__file__).with_name("policy.py")))
     profile, generated_gate = policy["prepare"](profile, platform, discover(root)["modules"], old)
+    launcher, protected = launcher_name(root), profile.get("guard", {}).get("protected_files", [])
+    if "scripts/harness" in protected and launcher not in protected:
+        protected.append(launcher)
     raw = encode(profile)
     if path.exists() and profile == json.loads(path.read_bytes()):
         raw = path.read_bytes()

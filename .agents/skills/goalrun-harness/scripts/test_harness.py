@@ -63,6 +63,19 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("maintain-harness", guide)
         self.cli("sync", "--check")
         self.cli("sync", "--check")
+        result = subprocess.run(["sh", ".harness/proveit/harness", "verify"], cwd=self.root,
+                                capture_output=True, text=True)
+        self.assertIn("Set GOALRUN to the installed goalrun.py path", result.stderr)
+        self.assertIn(".harness/proveit/tools/policy.py",
+                      (self.root / ".harness/proveit/verify.sh").read_text())
+
+    def test_long_entry_file_does_not_block_setup(self):
+        self.put("AGENTS.md", "Line\n" * 300)
+        self.cli("setup")
+        limits = json.loads((self.root / ".harness/profile.json").read_bytes())["entry_limits"]
+        self.assertEqual(limits, {"AGENTS.md": 300, "CLAUDE.md": 200})
+        self.put("AGENTS.md", "Line\n" * 301)
+        self.assertIn("AGENTS.md: 301 lines exceeds limit 300", self.cli("sync", code=2))
 
     def test_directory_launcher_with_proveit_profile(self):
         self.put("scripts/harness/native")
@@ -73,6 +86,8 @@ class HarnessTest(unittest.TestCase):
         launcher = self.root / ".harness/harness"
         subprocess.run(["sh", str(launcher), "sync", "--check"], cwd=self.root, check=True)
         self.assertIn("./.harness/harness sync", (self.root / "AGENTS.md").read_text())
+        profile = json.loads((self.root / ".harness/profile.json").read_bytes())
+        self.assertIn(".harness/harness", profile["guard"]["protected_files"])
 
     def test_malformed_proveit_profile_does_not_switch_namespace(self):
         self.put(".harness/profile.json", '{"schema":2,"checks":{},"gates":[],"discovery":"auto"}')
