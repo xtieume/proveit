@@ -69,6 +69,19 @@ class Push(unittest.TestCase):
             self.git("push", upstream, "HEAD:refs/heads/other")
             self.push(False)
 
+    def test_delivery_sync_precedes_project_checks(self):
+        path = self.root / ".harness/profile.json"
+        profile = json.loads(path.read_bytes())
+        profile["automation"] = {"sync_before_delivery": True}
+        path.write_text(json.dumps(profile))
+        self.git("commit", "-qm", "profile", "--", ".harness/profile.json")
+        self.git("update-ref", "refs/remotes/origin/stable", self.git("rev-parse", "HEAD"))
+        self.git("commit", "-qm", "change", "-m", "Feature: F-0001 r2")
+        # The fixture is missing generated configuration. Do not run its tests.
+        rejected = self.push(False)
+        self.assertIn("harness drift or policy error", rejected.stderr)
+        self.assertNotIn("once", rejected.stdout)
+
     def test_guards_and_deduplication(self):
         self.git('commit', '-qm', 'change')
         self.push(False)

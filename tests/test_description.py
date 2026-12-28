@@ -67,8 +67,8 @@ class FeatureRefs(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "test", "-m", "Feature: F-0001 r3\nFeature: F-0002 r3")
 
-    def invoke(self, ref, ok=False, provider=""):
-        body = "".join("## " + title + "\n" + (ref if title == "Feature and revision" else "Checked.") +
+    def invoke(self, ref, ok=False, provider="", review="Checked."):
+        body = "".join("## " + title + "\n" + (ref if title == "Feature and revision" else review if title == "Human review required" else "Checked.") +
                        "\n" for title in check.TITLES)
         file = self.root / "body"
         file.write_text(body)
@@ -114,6 +114,27 @@ class FeatureRefs(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid spec"):
                 index(self.root, specs, ["F-0001"], {}, {})
             self.invoke("F-0001 r3\nF-0002 r3", False, "github")
+
+    def test_protected_paths_use_target_policy_and_require_visible_evidence(self):
+        self.git("checkout", "-q", self.base)
+        profile = self.root / ".harness/profile.json"
+        profile.write_text(json.dumps({"guard": {"protected_files": ["1/**"]}}))
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD")
+        self.git("mv", "1/a", "2/b")
+        profile.write_text(json.dumps({"guard": {"protected_files": []}}))
+        record = self.root / ".harness/features/F-0001/feature.json"
+        value = json.loads(record.read_text())
+        value["allowed_paths"].extend([".harness/profile.json", ".harness/features/**"])
+        record.write_text(json.dumps(value))
+        self.commit()
+        self.head = self.git("rev-parse", "HEAD")
+        refs = "F-0001 r3\nF-0002 r3"
+        evidence = "Protected changes review: https://git.example.org/group/project/reviews/7"
+        for provider in ("github", "gitlab"):
+            self.invoke(refs, False, provider)
+            self.invoke(refs, False, provider, "Checked.\n<!-- " + evidence + " -->")
+            self.invoke(refs, True, provider, evidence)
 
     def test_bad_refs(self):
         self.git("checkout", "-q", self.head)

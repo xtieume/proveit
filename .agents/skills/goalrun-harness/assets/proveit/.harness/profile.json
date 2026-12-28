@@ -37,7 +37,10 @@
   "dependencies": {},
   "discovery": "auto",
   "discovery_ignore": [],
-  "entry_limits": {},
+  "entry_limits": {
+    "AGENTS.md": 200,
+    "CLAUDE.md": 200
+  },
   "evidence": {
     "required": [
       "revision",
@@ -55,7 +58,11 @@
   "guard": {
     "protected_files": [
       ".harness/profile.json",
-      "scripts/harness"
+      "scripts/harness",
+      ".githooks/**",
+      ".github/workflows/**",
+      ".gitlab-ci.yml",
+      ".gitlab/**"
     ]
   },
   "packages": {
@@ -85,7 +92,8 @@
   },
   "schema": 2,
   "skill_lint": {
-    "enabled": false
+    "enabled": false,
+    "max_lines": 500
   },
   "specs": {
     "dir": "docs/specs",

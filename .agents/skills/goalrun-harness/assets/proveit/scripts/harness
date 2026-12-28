@@ -14,7 +14,6 @@ case "$action" in
     gate) cd "$root"; exec python3 -I .harness/tools/gates.py "$@" ;;
     verify)
         cd "$root"
-        python3 -I "$tool" sync --check --root .
         exec python3 -I .harness/tools/gates.py verify "$@" ;;
     init)
         [ "$#" -eq 0 ] || usage

@@ -48,6 +48,25 @@ class HarnessTest(unittest.TestCase):
             self.cli("setup")
             self.assertEqual(target.read_bytes(), data)
 
+    def test_instruction_policy(self):
+        entry = self.put("AGENTS.md", "First\nSecond\nThird\n")
+        self.cli("setup")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["entry_limits"] = {"AGENTS.md": 2}
+        data["skill_lint"]["enabled"] = True
+        profile.write_text(json.dumps(data))
+        self.assertIn("AGENTS.md: 3 lines exceeds limit 2", self.cli("sync", "--check", code=2))
+        entry.write_text("First\nSecond\n")
+        skill = self.put(".agents/skills/custom/SKILL.md",
+                         "---\nname: wrong\ndescription: Valid.\n---\n[Guide](guide.md)\n")
+        self.assertIn("expected matching name", self.cli("sync", code=2))
+        skill.write_bytes(skill.read_text().replace("wrong", "custom").replace("\n", "\r\n").encode())
+        self.assertIn("broken local link", self.cli("sync", code=2))
+        self.put(".agents/skills/custom/guide.md", "Local guide.\n")
+        self.cli("sync")
+        self.cli("sync", "--check")
+
     def test_crlf_checkout(self):
         self.put("package.json", '{}\n')
         self.put(".agents/skills/custom/SKILL.md", "# Custom\n")
@@ -84,6 +103,8 @@ class HarnessTest(unittest.TestCase):
         profile = self.root / ".harness/profile.json"
         data = json.loads(profile.read_bytes())
         data["gates"]["pre-push"] = []
+        # Isolate tag validation and timeout behavior from the sync gate.
+        data["automation"]["sync_before_delivery"] = False
         profile.write_text(json.dumps(data))
         git("add", ".")
         git("commit", "-qm", "base")

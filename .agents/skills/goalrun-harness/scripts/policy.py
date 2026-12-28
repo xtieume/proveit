@@ -4,6 +4,7 @@ import json
 import re
 import hashlib
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 DEFAULTS = {
     "packages": {
@@ -40,9 +41,10 @@ DEFAULTS = {
     "ci_areas": {"always": [".harness/**", "scripts/harness", ".github/workflows/**", ".gitlab-ci.yml"]},
     "ci": {"platform": "auto", "systems": []},
     "release": {},
-    "guard": {"protected_files": [".harness/profile.json", "scripts/harness"]},
-    "entry_limits": {},
-    "skill_lint": {"enabled": False},
+    "guard": {"protected_files": [".harness/profile.json", "scripts/harness", ".githooks/**",
+                                  ".github/workflows/**", ".gitlab-ci.yml", ".gitlab/**"]},
+    "entry_limits": {"AGENTS.md": 200, "CLAUDE.md": 200},
+    "skill_lint": {"enabled": False, "max_lines": 500},
     "dependencies": {},
     "automation": {"sync_before_delivery": True}
 }
@@ -67,6 +69,10 @@ def schema():
     result["properties"]["checks"]["additionalProperties"] = check
     for key in ("dependencies", "ci_areas", "gates"):
         result["properties"][key]["additionalProperties"] = shape([])
+    # Limits are keyed by path. Projects may opt out with an empty object.
+    result["properties"]["entry_limits"] = {"type": "object",
+                                             "additionalProperties": {"type": "integer", "minimum": 1}}
+    result["properties"]["skill_lint"]["properties"]["max_lines"]["minimum"] = 1
     return result
 
 
@@ -124,6 +130,9 @@ def prepare(profile, platform, modules, old):
         ui = evidence.setdefault("ui", {})
         if isinstance(ui, dict):
             evidence["ui"] = {**deepcopy(DEFAULTS["evidence"]["ui"]), **ui}
+    lint = profile.get("skill_lint")
+    if isinstance(lint, dict):
+        lint.setdefault("max_lines", DEFAULTS["skill_lint"]["max_lines"])
     validate(profile, schema(), "profile")
     if any(not pattern.strip() for pattern in profile["discovery_ignore"]):
         raise ValueError("profile.discovery_ignore: empty pattern")
@@ -168,6 +177,54 @@ def prepare(profile, platform, modules, old):
         if set(check.get("areas", []))-areas.keys():
             raise ValueError(f"{name}: unknown area")
     return profile, generated_test_gate
+
+
+def lint_instructions(root, profile, catalog, changes, local, visible_lines):
+    """Check project entry files and effective skill sources before publishing."""
+    settings = profile.get("skill_lint", DEFAULTS["skill_lint"])
+    if isinstance(settings, dict):
+        settings = {**DEFAULTS["skill_lint"], **settings}
+    rules = schema()["properties"]
+    limits = profile.get("entry_limits", {})
+    validate(limits, rules["entry_limits"], "profile.entry_limits")
+    validate(settings, rules["skill_lint"], "profile.skill_lint")
+
+    def read(path):
+        raw = changes.get(path) if path in changes else path.read_bytes() if path.is_file() else None
+        return raw.decode("utf8").replace("\r\n", "\n") if raw is not None else None
+
+    def limit(name, raw, maximum):
+        count = len(raw.splitlines())
+        if count > maximum:
+            raise ValueError(f"{name}: {count} lines exceeds limit {maximum}")
+
+    for name, maximum in limits.items():
+        raw = read(local(root, name))
+        if raw is not None:
+            limit(name, raw, maximum)
+    if not settings["enabled"]:
+        return
+    for skill in catalog.values():
+        name = skill["path"]
+        path = local(root, name)
+        raw = read(path)
+        limit(name, raw, settings["max_lines"])
+        front, sep, body = raw.partition("\n---\n")
+        fields = re.findall(r"^name:[ \t]*(.+)$", front, re.M)
+        description = re.findall(r"^description:[ \t]*(.*)$", front, re.M)
+        if (not sep or not front.startswith("---\n") or len(fields) != 1
+                or fields[0].strip(" \t'\"") != path.parent.name or len(description) != 1
+                or not description[0].strip(" \t'\"") or not body.strip()):
+            raise ValueError(f"{name}: expected matching name, description and skill body")
+        for line in visible_lines(body):
+            for match in re.finditer(r"(?<!!)\[[^]\n]+\]\((<[^>]+>|[^\s)]+)", line):
+                url = urlsplit(match[1].strip("<>"))
+                if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
+                    continue
+                target = (path.parent / unquote(url.path)).resolve()
+                if not target.is_relative_to(root) or (
+                        changes[target] is None if target in changes else not target.exists()):
+                    raise ValueError(f"{name}: broken local link {match[1]}")
 
 
 def verify_checkout(name, checkout):

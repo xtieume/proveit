@@ -510,6 +510,11 @@ def reconcile(root, args):
     mapping.update(installed)
     catalog = runpy.run_path(str(Path(__file__).with_name("catalog.py")))
     mapping.update(catalog["catalog"](root, changes, local, digest, old, mapping))
+    profile_path = local(root, ".harness/profile.json")
+    profile = json.loads(changes.get(profile_path) or profile_path.read_bytes())
+    policy = runpy.run_path(str(Path(__file__).with_name("policy.py")))
+    visible_lines = runpy.run_path(str(Path(__file__).with_name("description.py")))["visible_lines"]
+    policy["lint_instructions"](root, profile, mapping["skills"], changes, local, visible_lines)
     if args.action == "feature":
         path, raw = new_spec(specs, ids, args, template.read_text(encoding="utf8") if template.exists() else TEMPLATE)
         changes[path] = raw

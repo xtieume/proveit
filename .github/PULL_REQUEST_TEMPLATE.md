@@ -57,6 +57,10 @@ A successful build alone cannot establish a behavioral requirement. -->
 
 ## Human review required
 
+<!-- If a protected file changed, add a visible line in this section:
+Protected changes review: https://… (replace with the actual review evidence URL).
+The link records evidence. Any required reviewer approval is enforced separately. -->
+
 <!-- List unresolved decisions, who can decide, steps to reproduce and which
 criteria remain blocked. Link current manual signoffs where applicable. -->
 

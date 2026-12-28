@@ -49,6 +49,16 @@ def affected(profile, changes):
     return selected
 
 
+def delivery_sync(profile):
+    enabled = profile.get("automation", {}).get("sync_before_delivery", False)
+    if type(enabled) is not bool:
+        raise ValueError("automation.sync_before_delivery must be boolean")
+    if not enabled:
+        return []
+    tool = Path(__file__).with_name("harness.py")
+    return [("harness-sync", [sys.executable, "-I", str(tool), "sync", "--check"], Path.cwd(), 120)]
+
+
 def plan(profile, args):
     ui = profile.get("evidence", {}).get("ui", {})
     only_ui = args.stage == "push-selection" and ui.get("argv") and not profile["gates"][args.stage]
@@ -58,6 +68,8 @@ def plan(profile, args):
         cmd = [sys.executable, "-I", str(tool)]
         commands[:0] = [("ui-capture", cmd, Path.cwd(), ui["timeout"] + 10),
                         ("ui-check", cmd + ["--check"], Path.cwd(), 30)]
+    if args.stage in ("verify", "pre-push", "release-check"):
+        commands = delivery_sync(profile) + commands
     return commands
 
 

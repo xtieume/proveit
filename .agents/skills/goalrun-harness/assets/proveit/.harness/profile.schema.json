@@ -139,8 +139,10 @@
       "type": "array"
     },
     "entry_limits": {
-      "properties": {},
-      "required": [],
+      "additionalProperties": {
+        "minimum": 1,
+        "type": "integer"
+      },
       "type": "object"
     },
     "evidence": {
@@ -324,10 +326,15 @@
       "properties": {
         "enabled": {
           "type": "boolean"
+        },
+        "max_lines": {
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [
-        "enabled"
+        "enabled",
+        "max_lines"
       ],
       "type": "object"
     },

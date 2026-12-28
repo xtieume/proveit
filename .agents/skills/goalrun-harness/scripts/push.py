@@ -9,7 +9,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gates import plan, run_check, strings
+from gates import delivery_sync, plan, run_check, strings
 from description import covers
 
 
@@ -79,6 +79,10 @@ def main(remote):
             updates.append((sha, old))
     if not updates:
         return
+    for name, argv, cwd, timeout in delivery_sync(profile):
+        print(f"pre-push: {name}", file=sys.stderr)
+        if run_check(argv, cwd, timeout, stdin=subprocess.DEVNULL):
+            raise ValueError("harness drift or policy error; resolve it before pushing")
     ids = strings(profile["gates"].get("pre-push", []), "pre-push")
     ids = ids + requirements(profile, remote, all(not old.strip("0") for _, old in updates))
     if ids or profile.get("evidence", {}).get("ui", {}).get("argv"):

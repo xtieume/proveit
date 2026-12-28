@@ -7,6 +7,7 @@ import re
 import sys
 import subprocess
 from fnmatch import fnmatchcase
+from urllib.parse import urlsplit
 
 TITLES = (
     "Scope", "Summary", "Background and purpose", "Changes by component",
@@ -113,6 +114,39 @@ def covers(path, pattern):
     return len(parts) in positions
 
 
+def protected_patterns(ref):
+    profile = ".harness/profile.json"
+    names = subprocess.check_output(["git", "ls-tree", "--name-only", ref, "--", profile], text=True)
+    if not names.strip():
+        return []
+    raw = subprocess.check_output(["git", "show", f"{ref}:{profile}"])
+    patterns = json.loads(raw).get("guard", {}).get("protected_files", [])
+    if not isinstance(patterns, list) or any(
+            not isinstance(item, str) or not item.strip() for item in patterns):
+        raise ValueError("guard.protected_files must be a list of paths or globs")
+    return patterns
+
+
+def verify_protected_changes(body, changed, base, head):
+    # A change to the policy itself must still honor the target branch policy.
+    patterns = protected_patterns(base) + protected_patterns(head)
+    protected = [name for name in changed if any(covers(name, p) for p in patterns)]
+    if not protected:
+        return
+    section = None
+    for line in visible_lines(body):
+        if line.startswith("## "):
+            section = line[3:].strip()
+        if section != "Human review required":
+            continue
+        match = re.fullmatch(r"(?:[-*] )?Protected changes review: (https://[^\s<>]+)", line.strip())
+        if match:
+            link = urlsplit(match[1])
+            if link.hostname and link.path.strip("/") and not link.username and not link.password:
+                return
+    raise ValueError(f"Protected changes require a review evidence link: {protected!r}")
+
+
 def verify_features(body, base, head="HEAD"):
     refs = references(body)
     trailers = subprocess.check_output(
@@ -127,10 +161,11 @@ def verify_features(body, base, head="HEAD"):
         raise ValueError("expected base commit SHA")
     changed = subprocess.check_output(["git", "diff", "--name-only", "-z", "--no-renames",
                                        f"{base}...{head}", "--"])
-    extra = [name for name in os.fsdecode(changed).split("\0") if name and not any(
-        covers(name, p) for p in paths)]
+    changed = [name for name in os.fsdecode(changed).split("\0") if name]
+    extra = [name for name in changed if not any(covers(name, p) for p in paths)]
     if extra:
         raise ValueError(f"Changed files outside declared features: {extra!r}")
+    verify_protected_changes(body, changed, base, head)
 
 
 if __name__ == "__main__":

@@ -37,3 +37,15 @@ The project owns `.harness/verify.sh`. Replace it to change tools. It runs at
 the repository root after configuration checks. Return zero only for current,
 complete evidence. Fail on missing tests, skipped required cases and errors.
 Keep credentials outside version control. Configuration lint never runs the verifier.
+
+## Project policy
+
+- Set `entry_limits` by project-relative file path. An empty map disables line limits.
+- Enable `skill_lint.enabled` after checking existing skills. Set `max_lines` for the
+  active skill catalog. Lint checks the name, description, body and inline relative links.
+- Set `guard.protected_files` to paths or globs. If either the target or source
+  profile protects a changed path, the description must link review evidence
+  with `Protected changes review: https://…` under Human review required.
+  Provider approvals remain separate.
+- `automation.sync_before_delivery` runs read-only sync before verification,
+  the release check, and push. Explicit lint and CI drift checks still run independently.

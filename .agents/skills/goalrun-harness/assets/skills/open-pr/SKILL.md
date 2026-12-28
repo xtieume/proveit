@@ -17,7 +17,9 @@ Read .harness/workflow.md, applicable project rules and the current request. For
 5. Include a Feature: F-0001 r3 trailer per feature using actual IDs and revisions.
 6. Fill all 15 provider template sections in order, using N/A with a reason when inapplicable.
 7. Include the same IDs under Feature and revision.
-8. Validate with python3 .harness/tools/description.py BODY.md --base BASE_SHA using the merge base.
+8. For changes matching guard.protected_files on either side, link the current review
+   evidence in Human review required with `Protected changes review: https://…`.
+   Follow any separate approval rules. Validate with python3 .harness/tools/description.py BODY.md --base BASE_SHA using the merge base.
 9. Push through the hook.
 10. Check for an existing request before opening one.
 11. Use GitHub gh pr create or GitLab glab mr create for new requests and the provider edit command for existing requests.

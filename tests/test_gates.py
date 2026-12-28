@@ -65,6 +65,17 @@ class Gates(unittest.TestCase):
         self.config["checks"]["docs"]["timeout"] = 0
         self.assertEqual(self.cli("test", code=2), "")
 
+    @unittest.skipUnless(shutil.which("sh"), "POSIX adapter")
+    def test_delivery_sync_can_block_verification(self):
+        (self.root / ".harness/verify.sh").write_text("echo verified\n")
+        (self.script.parent / "harness.py").write_text("raise SystemExit(1)\n")
+        self.config["verification"] = {"adapter": ".harness/verify.sh"}
+        self.config["automation"] = {"sync_before_delivery": True}
+        self.assertEqual(json.loads(self.cli("verify", "--plan")), ["harness-sync", "verify"])
+        self.assertEqual(self.cli("verify", code=1), "")
+        self.config["automation"]["sync_before_delivery"] = False
+        self.assertEqual(self.cli("verify"), "verified\n")
+
     def test_verifier(self):
         self.cli("verify", code=2)
         adapter = self.root / ".harness/verify.sh"
