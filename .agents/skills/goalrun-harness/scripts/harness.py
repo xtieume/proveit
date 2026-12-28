@@ -466,6 +466,24 @@ def reconcile(root, args):
             line = b"\r\n" if b"\r\n" in raw else b"\n"
             changes[ignore] = raw + (line if raw and not raw.endswith(b"\n") else b"") + line.join(missing) + line
     installed = install(root, args, old, changes)
+    if args.action == "setup":
+        attributes = local(root, ".gitattributes")
+        original = attributes.read_bytes() if attributes.exists() else b""
+        content = original
+        for name in ("scripts/harness", ".githooks/pre-push"):
+            if name not in installed["managed"]:
+                continue
+            path = local(root, name)
+            data = changes[path] if path in changes else path.read_bytes()
+            if b"\r\n" in data:
+                changes[path] = data.replace(b"\r\n", b"\n")
+            rule = f"/{name} text eol=lf".encode()
+            if rule not in content.splitlines():
+                if content and not content.endswith(b"\n"):
+                    content += b"\n"
+                content += rule + b"\n"
+        if content != original:
+            changes[attributes] = content
     mapping = prepare_profile(root, old, changes, installed["platform"])
     if args.action == "setup":
         legacy_include = local(root, ".goalrun-include")
@@ -588,6 +606,10 @@ def setup_summary(root):
         if hooks.is_symlink() or target.is_symlink():
             pending.append("review linked Git hooks")
         elif target.exists():
+            if (".githooks/pre-push" in index["managed"] and target.is_file()
+                    and b"\r\n" in target.read_bytes()
+                    and target.read_bytes().replace(b"\r\n", b"\n") == source.read_bytes()):
+                publish(target, source.read_bytes())
             if not target.is_file() or target.read_bytes() != source.read_bytes() or not os.access(target, os.X_OK):
                 pending.append("review active pre-push hook")
         elif subprocess.run(["git", "-C", str(root), "config", "--get", "core.hooksPath"],

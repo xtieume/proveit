@@ -35,6 +35,15 @@ class HarnessTest(unittest.TestCase):
             if path.is_file():
                 path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
         self.cli("sync", "--check")
+        self.cli("setup", "--check", code=1)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.put(".gitattributes", "*.txt text")
+        self.cli("setup")
+        for name in ("scripts/harness", ".githooks/pre-push", ".git/hooks/pre-push"):
+            self.assertNotIn(b"\r", (self.root / name).read_bytes())
+        for name in ("scripts/harness", ".githooks/pre-push"):
+            self.assertIn("/" + name + " text eol=lf", (self.root / ".gitattributes").read_text())
+        self.assertTrue((self.root / ".gitattributes").read_text().startswith("*.txt text"))
         self.cli("setup", "--check")
         self.put(".githooks/pre-push", "changed\r\n")
         self.assertIn("pre-push", self.cli("sync", "--check", code=2))
