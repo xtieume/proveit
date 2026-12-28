@@ -720,8 +720,20 @@ def completion_report(root):
 
     item("no_tests", not test_checks,
          "no check in the test gate; wire a test command traced to the project or record a reason")
-    broken = sorted(name for stage in gates.values() if isinstance(stage, list)
-                    for name in stage if definition(name) and not resolvable(root, definition(name)))
+
+    def runnable(name):
+        # What gates.py accepts: a known check or runner with a non-empty argv it can run.
+        check = definition(name)
+        return (isinstance(check, dict) and isinstance(check.get("argv"), list)
+                and check["argv"] and resolvable(root, check))
+
+    broken = []
+    for stage, names in gates.items():
+        if not isinstance(names, list):
+            broken.append(stage)                 # a malformed gate: gates.py cannot enumerate it
+            continue
+        broken += [name for name in names if not runnable(name)]
+    broken = sorted(set(broken))
     item("untested", bool(broken), "gated checks cannot run as declared: " + ", ".join(broken))
     # status cannot see whether a command exercises anything, so it reads the
     # ledger gates.py writes when it actually runs a check. A real test must
@@ -808,16 +820,106 @@ def _split_segments(value):
     return out
 
 
+def _fold_block(style, lines):
+    """A YAML block scalar body as command lines. `|` (literal) keeps each line but
+    joins a shell continuation that ends in a backslash; `>` (folded) joins lines at
+    the block indent into one command, a blank line breaks, a more-indented line
+    stays on its own line."""
+    indents = [len(l) - len(l.lstrip()) for l in lines if l.strip()]
+    block = min(indents) if indents else 0
+    out = []
+    if style == ">":
+        buf = []
+        for line in lines:
+            if not line.strip():
+                if buf:
+                    out.append(" ".join(buf))
+                    buf = []
+            elif len(line) - len(line.lstrip()) > block:
+                if buf:
+                    out.append(" ".join(buf))
+                    buf = []
+                out.append(line.strip())
+            else:
+                buf.append(line.strip())
+        if buf:
+            out.append(" ".join(buf))
+    else:
+        pending = ""
+        for line in lines:
+            if not line.strip():
+                if pending:
+                    out.append(pending)
+                    pending = ""
+                continue
+            content = line.strip()
+            if content.endswith("\\"):
+                pending += content[:-1]
+            else:
+                out.append(pending + content)
+                pending = ""
+        if pending:
+            out.append(pending)
+    return out
+
+
+def _bracket_open(text):
+    """True if a flow sequence `[ ... ]` is still unclosed, ignoring brackets in quotes."""
+    depth, quote = 0, None
+    for c in text:
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "\"'":
+            quote = c
+        elif c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+    return depth > 0
+
+
+def _flow_items(text):
+    """Elements of a (possibly multi-line) flow sequence, split on commas outside quotes."""
+    inner = text.strip()
+    if inner[:1] == "[" and inner[-1:] == "]":
+        inner = inner[1:-1]
+    items, buf, quote = [], [], None
+    for c in inner:
+        if quote:
+            buf.append(c)
+            quote = None if c == quote else quote
+        elif c in "\"'":
+            quote = c
+            buf.append(c)
+        elif c == ",":
+            items.append("".join(buf))
+            buf = []
+        else:
+            buf.append(c)
+    items.append("".join(buf))
+    return [s.strip() for s in items if s.strip()]
+
+
 def _ci_executed(text):
     """Command strings a CI file actually executes, so a command only named, echoed
     as a string, or trailing a comment never counts. Reads GitHub `run:` and GitLab
-    `script`/`before_script`/`after_script` values (inline, block scalar or list
-    item); not a full YAML parser. The key column is the keyword's own column, so a
-    `- run:` block scalar stops before a later `name:` at the step's indentation."""
+    `script`/`before_script`/`after_script` values (inline, flow sequence, block
+    scalar or list item), joining multi-line forms before splitting; not a full YAML
+    parser. The key column is the keyword's own column, so a `- run:` block scalar
+    stops before a later `name:` at the step's indentation."""
     indent = lambda line: len(line) - len(line.lstrip())
     key = re.compile(r"^(\s*(?:-\s+)?)(run|script|before_script|after_script)\s*:\s*(.*)$")
     lines = text.splitlines()
     raw, i, n = [], 0, len(lines)
+
+    def block_body(stop):                               # lines indented past the owner's column
+        body = []
+        nonlocal i
+        while i < n and (not lines[i].strip() or indent(lines[i]) > stop):
+            body.append(lines[i])
+            i += 1
+        return body
+
     while i < n:
         match = key.match(lines[i])
         if not match:
@@ -826,13 +928,16 @@ def _ci_executed(text):
         base, rest = len(match.group(1)), match.group(3).rstrip()
         i += 1
         if rest[:1] in ("|", ">"):                       # block scalar body
-            while i < n and (not lines[i].strip() or indent(lines[i]) > base):
-                raw.append(lines[i])
+            raw += _fold_block(rest[0], block_body(base))
+            continue
+        if rest[:1] == "[":                              # flow sequence (one or many lines)
+            buf = rest
+            while _bracket_open(buf) and i < n:
+                buf += "\n" + lines[i]
                 i += 1
+            raw += _flow_items(buf)
             continue
         if rest and rest[:1] != "#":                     # inline value
-            if rest[:1] == "[" and rest[-1:] == "]":     # single-line flow sequence
-                rest = rest[1:-1]
             raw.append(rest)
             continue
         while i < n:                                     # list items (may share the key column)
@@ -848,9 +953,7 @@ def _ci_executed(text):
                 continue
             value = stripped[1:].strip()
             if value[:1] in ("|", ">"):                  # block-scalar list item
-                while i < n and (not lines[i].strip() or indent(lines[i]) > ind):
-                    raw.append(lines[i])
-                    i += 1
+                raw += _fold_block(value[0], block_body(ind))
             elif value:
                 raw.append(value)
     executed = []

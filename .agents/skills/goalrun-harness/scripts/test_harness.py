@@ -757,6 +757,44 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("untested", report)
         self.assertIn("suite", report)
 
+    def test_record_run_binds_outcome_to_the_command(self):
+        # A synthetic delivery step (harness-sync) shares no definition with a
+        # project check of the same name; its exit must not be recorded for that
+        # check, or a check that never really ran looks like it passed.
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["checks"] = {"noop": {"cwd": ".", "argv": ["true"], "timeout": 60},
+                          "harness-sync": {"cwd": ".", "argv": ["false"], "timeout": 60}}
+        data["gates"] = {"pre-push": ["noop"]}
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        # pre-push prepends the synthetic harness-sync step; running it must not
+        # write a ledger record for the project's own "harness-sync" check.
+        self.run_gate("pre-push")
+        ledger_path = self.root / ".harness/gate-runs.json"
+        ledger = json.loads(ledger_path.read_bytes()) if ledger_path.is_file() else {}
+        self.assertNotIn("harness-sync", ledger)
+
+    def test_broken_covers_undefined_and_argvless_gate_names(self):
+        # status must refuse "ready" for exactly what gates.py would refuse to run:
+        # a gate name with no definition, or a runner with no argv.
+        self.cli("init")
+        self.wire_test_gate(["true"])
+        self.cli("sync")                       # a valid profile first
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        # Hand-edit past sync validation: a gate points at a vanished check, and a
+        # runner-backed gate has no command.
+        data["gates"]["build"] = ["removed-build"]
+        data.setdefault("verification", {})["runners"] = {"halfwired": {"cwd": ".", "timeout": 60}}
+        data["gates"]["lint"] = ["halfwired"]
+        profile.write_text(json.dumps(data))
+        report = self.cli("status", code=2)
+        self.assertIn("untested", report)
+        self.assertIn("removed-build", report)
+        self.assertIn("halfwired", report)
+
     def test_gate_ledger_ignored_on_init_and_sync(self):
         # A project set up with init (or upgraded with sync) runs a gate and gets
         # an untracked .harness/gate-runs.json; without the ignore, push.py clean()
@@ -812,6 +850,15 @@ class HarnessTest(unittest.TestCase):
              G + "      - run: |\n          export CGO_ENABLED=0\n          go test ./...\n", T),
             ("gitlab before_script list", True, "l",
              "test:\n  before_script:\n    - go test ./...\n", T),
+            # Multi-line forms are joined before matching.
+            ("gh folded across lines", True, "g",
+             G + "      - run: >-\n          go test\n          ./...\n", T),
+            ("gh literal continuation", True, "g",
+             G + "      - run: |\n          go test \\\n          ./...\n", T),
+            ("gitlab multi-line array", True, "l",
+             'test:\n  script: [\n    "go test ./..."\n  ]\n', T),
+            ("gitlab array first element", True, "l",
+             'test:\n  script: ["go test ./...", "npm run build"]\n', T),
         ]
         for name, want, kind, text, target in cases:
             with tempfile.TemporaryDirectory() as tmp:

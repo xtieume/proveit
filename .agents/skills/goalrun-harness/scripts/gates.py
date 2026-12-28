@@ -228,10 +228,17 @@ def main():
         for name, argv, cwd, timeout in commands:
             print(f"running {name}", file=sys.stderr)
             code = run_check(argv, cwd, timeout)
-            # Record the real outcome of a plain gate run of a declared check or runner.
+            # Record only when the command that just ran is the check's own definition,
+            # matched by argv and directory: a synthetic step (verify, ui-*, delivery
+            # sync) sharing a check's name must not have its outcome recorded for it.
             definition = check_def(profile, name)
-            if not args.extra and definition is not None:
-                record_run(name, definition, code)
+            if not args.extra and isinstance(definition, dict) and list(definition.get("argv", [])) == list(argv):
+                try:
+                    same_cwd = project_path(definition.get("cwd", ".")) == cwd
+                except (OSError, ValueError):
+                    same_cwd = False
+                if same_cwd:
+                    record_run(name, definition, code)
             if code:
                 return code if code > 0 else 128 - code
         return 0
