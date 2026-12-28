@@ -1,7 +1,9 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,6 +57,8 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("no_tests", output)
         for path, raw in owned.items():
             self.assertEqual((self.root / path).read_text(), raw)
+        self.assertEqual(subprocess.check_output(["git", "status", "--porcelain", "-uall"], cwd=self.root,
+                                                 text=True).count("?? .git"), 2)     # The two owned .github files.
         self.assertEqual(len(list((self.root / ".claude").rglob("*.md"))), 1)
         self.assertFalse((self.root / ".github/workflows/description.yml").exists())
         self.assertFalse((self.root / "docs/specs/_template.md").exists())
@@ -117,19 +121,57 @@ class HarnessTest(unittest.TestCase):
         self.cli("sync")
         self.cli("sync", "--check")
 
+    def test_generated_or_linked_instructions_are_not_counted(self):
+        self.cli("setup")
+        shutil.rmtree(self.root / ".harness")
+        self.put(".agents/rules/extra.md", "extra")
+        self.cli("setup")
+        self.assertFalse((self.root / ".harness/proveit").exists())
+
+    @unittest.skipIf(os.name == "nt", "symlinks")
+    def test_linked_skills_count_once(self):
+        for number in range(10):
+            self.put(f".agents/skills/skill-{number}/SKILL.md", f"skill {number}")
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/skills").symlink_to("../.agents/skills")
+        self.assertEqual(harness.profile_path_for(self.root), self.root / ".harness/profile.json")
+
+    def test_project_file_named_like_the_fallback_launcher(self):
+        self.put(".harness/harness", "native")
+        self.cli("setup")
+        self.assertIn("./scripts/harness", (self.root / "AGENTS.md").read_text())
+        self.assertEqual((self.root / ".harness/harness").read_text(), "native")
+
+    def test_both_launcher_paths_taken(self):
+        self.put(".harness/harness", "native")
+        self.put("scripts/harness/native")
+        self.assertIn("both belong to the project", self.cli("setup", code=2))
+        self.assertFalse((self.root / "AGENTS.md").exists())
+
+    def test_ci_can_run_the_gate_through_the_launcher(self):
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: ./.harness/proveit/harness gate test\n")
+        self.assertTrue(harness.ci_runs_test(self.root, [["harness", "gate", "test"]]))
+        self.assertFalse(harness.ci_runs_test(self.root, [["harness", "gate", "lint"]]))
+
     def test_many_project_instructions_can_opt_into_integration(self):
         for number in range(20):
             self.put(f".claude/rules/rule-{number}.md", f"rule {number}")
         self.put(".harness/profile.json", '{"schema":1,"checks":{},"discovery":"auto"}')
+        self.put("CLAUDE.md", "Line\n" * 300)
         self.cli("setup")
         self.assertFalse((self.root / ".harness/proveit").exists())
 
     def test_native_profile_detection(self):
         locate = harness.profile_path_for
         native = [{"gates": [{"id": "unit"}]}, {"gates": {"unit": {"argv": ["make"]}}},
-                  {"gates": []}, {"checks": [{"run": "make"}]}]
-        ours = [{}, {"schema": 1, "verification": {"runners": {}}}, {"gates": {"test": ["unit"]}},
-                {"checks": {}, "discovery": "auto"}]
+                  {"gates": []}, {"checks": [{"run": "make"}]}, {"gates": {"test": ["make test"]}},
+                  {"schema": 1, "name": "acme", "commands": {"test": "make"}}, {"version": 1, "stages": ["test"]},
+                  {"schema": 1, "verification": {"runners": {}}, "gates": [{"id": "unit"}]},
+                  {"checks": {"unit": {"cmd": "make"}}}, {"checks": {"unit": {"cmd": "make", "cwd": "."}}, "gates": [{"id": "a"}]}]
+        ours = [{}, {"gates": {"test": ["unit"]}}, {"schema": 1, "verification": {"runners": {}}}, {"schema": 1, "entry_limits": {}},
+                {"schema": 1, "checks": {"unit": {"argv": ["make"]}}, "gates": {"test": ["unit"]}},
+                {"checks": {"unit": {"cwd": "."}}}, {"checks": {}, "discovery": "auto"}]
         broken = [{"checks": {}, "gates": []}, {"discovery": "auto", "gates": []}, {"packages": {}, "gates": []}]
         for profile in native:
             self.put(".harness/profile.json", json.dumps(profile))
