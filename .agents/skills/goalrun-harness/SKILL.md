@@ -185,7 +185,11 @@ from it, citing a file for every conclusion:
   which records each real outcome to the gitignored `.harness/gate-runs.json`
   ledger. The gate counts as proven only once the ledger holds **both** a real
   pass **and** a deliberate failure of the *same* command (break the code or a
-  fixture, run the gate red, then restore it and run it green). A command that
+  fixture, run the gate red, then restore it and run it green). The deliberate
+  failure must be a **test catching wrong behavior** — change a value in the
+  product code (preferred) or an expected value so a real test case fails. A
+  compile error, a missing tool, or a wrong command does not count: it proves
+  nothing about what the test detects. A command that
   only ever exits zero cannot fail on purpose, so it can never be proven — which
   is the point: it was never a real test. Changing the command or its directory
   invalidates the record. Where a toolchain, device, database or secret is
