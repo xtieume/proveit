@@ -37,6 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: goalrun self-checks
         run: python3 .agents/skills/goalrun/scripts/test_goalrun.py
       - name: Persistent run lifecycle and storage regressions

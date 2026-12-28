@@ -1,14 +1,38 @@
+import hashlib
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import unittest
 from copy import deepcopy
 
-root = Path(__file__).resolve().parents[1] / ".agents/skills/goalrun-harness"
+repo = Path(__file__).resolve().parents[1]
+root = repo / ".agents/skills/goalrun-harness"
 policy = runpy.run_path(str(root / "scripts/policy.py"))
 
 
 class PinTest(unittest.TestCase):
+    def test_goalrun_pin_commit_matches_scripts_sha256(self):
+        # check_engine hashes the pinned commit's engine scripts and rejects a
+        # mismatch, so the pinned commit and scripts_sha256 must agree or every
+        # project that checks out the pin fails `scripts/harness verify`.
+        pin = policy["DEFAULTS"]["packages"]["goalrun"]
+        commit, path = pin["commit"], pin["path"]
+        present = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", commit + "^{commit}"])
+        # A shallow checkout may lack the pinned commit; fail loudly, never skip.
+        self.assertEqual(present.returncode, 0,
+                         f"pinned commit {commit} unavailable; CI must fetch it (fetch-depth: 0)")
+        # check_engine hashes the *.py beside the engine (<path>/scripts), not the skill root.
+        listing = subprocess.check_output(
+            ["git", "-C", str(repo), "ls-tree", "--name-only", commit, path + "/scripts/"], text=True)
+        scripts = sorted(n for n in listing.splitlines() if n.endswith(".py"))
+        digest = hashlib.sha256()
+        for name in scripts:
+            blob = subprocess.check_output(["git", "-C", str(repo), "show", f"{commit}:{name}"])
+            digest.update(name.rsplit("/", 1)[-1].encode() + b"\0" + blob.replace(b"\r\n", b"\n") + b"\0")
+        self.assertEqual(digest.hexdigest(), pin["scripts_sha256"],
+                         f"goalrun scripts at {commit} do not hash to the pinned scripts_sha256")
+
     def test_assets(self):
         assets = root / "assets/proveit/.harness"
         data = json.loads((assets / "profile.json").read_text())

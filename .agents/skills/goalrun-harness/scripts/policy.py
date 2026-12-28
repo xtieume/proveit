@@ -13,7 +13,7 @@ DEFAULTS = {
             "version": "2.1.5",
             "repo": "https://github.com/xtieume/proveit.git",
             "path": ".agents/skills/goalrun",
-            "commit": "ce7cef6ce2b3fda3196a1ba3375246024dc1b304",
+            "commit": "3b2d581e8e106b887f2970cfe6b780589350e4c4",
             "plugin_glob": ".codex/plugins/cache/*/proveit/{version}/.agents/skills/goalrun/scripts/goalrun.py"
         },
         "code_review_expert": {
