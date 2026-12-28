@@ -135,6 +135,16 @@ Searched the tree for: first, second, third — nothing outside the set.
     assert counts == Counter({"Covered": 1, "Missing": 1, "Undecided": 1,
                               "Unspecified": 1}), counts
 
+    scoped = report.replace("Nits |", "Nits | Scope | Reviewed |").replace(
+        "| 1 | merged | 0 | 0 | 0 | 0 |", "| 1 | merged | 0 | 1 | 0 | 0 | full | all |\n"
+        "| 2 | converged | 0 | 0 | 0 | 0 | delta | REQ-A-001 |")
+    assert not run(scoped)[0], run(scoped)
+    fires(scoped.replace("full | all", "delta | REQ-A-001"), "requires full", "cold delta")
+    fires(scoped.replace("delta | REQ-A-001", "delta | "), "reviewed IDs", "empty delta")
+    fires(scoped.replace("converged | 0", "converged | 1"), "material findings", "false convergence")
+    fires(scoped.replace("converged | 0", "converged | x"), "invalid counts", "malformed count")
+    fires(scoped.replace("converged", "merged"), "unfinished", "silent end")
+
     # Imported spec IDs must survive session handoff without forced renumbering.
     problems, counts = run(report.replace('REQ-A-', 'REQ-'))
     assert problems == [], problems
@@ -404,6 +414,30 @@ def lint_round_log(path, text):
         return "shard" in hl and "cross-shard" not in hl and "cross shard" not in hl
 
     for _, rounds in logs:
+        if any("scope" in r or "reviewed" in r for r in rounds):
+            require_full = True
+            for row in rounds:
+                scope = row.get("scope", "").lower()
+                reviewed = row.get("reviewed", "")
+                status = row.get("status", "").lower()
+                if scope not in ("full", "delta") or (require_full and scope != "full"):
+                    problems.append(f"{path}: initial or invalidated review requires full scope")
+                if ((scope == "full" and reviewed != "all") or
+                        (scope == "delta" and (reviewed == "all" or not all(
+                            ID_RE.fullmatch(key.strip()) for key in reviewed.split(","))))):
+                    problems.append(f"{path}: supply reviewed IDs for delta or all for full")
+                keys = ("new rows", "verdict changes", "citations rejected", "nits")
+                if not all(re.fullmatch(r"[0-9]+", row.get(k, "")) for k in keys):
+                    problems.append(f"{path}: invalid counts in scoped review")
+                if status == "converged" and any(num(row, k) for k in keys[:3]):
+                    problems.append(f"{path}: material findings cannot converge")
+                if status not in ("merged", "rebuilt", "escalated", "converged", "incomplete"):
+                    problems.append(f"{path}: unfinished or invalid review status")
+                require_full = status in ("rebuilt", "escalated", "incomplete")
+            if rounds[-1].get("status", "").lower() not in ("converged", "escalated", "incomplete"):
+                problems.append(f"{path}: unfinished scoped review log")
+            if rounds[-1].get("status", "").lower() == "incomplete" and not text.lstrip().startswith("INCOMPLETE"):
+                problems.append(f"{path}: incomplete review needs INCOMPLETE first line")
         streak = 0
         material_streak = 0
         for row in rounds:

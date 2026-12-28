@@ -92,6 +92,13 @@ full and continue here.
 
 ### 2. Build the requirement checklist from the spec
 
+For new Mode A audits and spec-only extraction, read
+`references/review-scope.md` now. Start the source-only reviewer alongside
+your own decomposition. Preserve its independent map before sharing a draft.
+After inventory, if only the authoritative spec exists, follow the spec-only
+instructions below. Skip the comparison table and its lint. Still review
+the extracted interpretations with the scope checker.
+
 Read `references/dimensions.md` and decompose the spec into atomic, checkable requirements —
 **before** reading the documents closely. A checklist derived from the documents can only find
 what the documents already thought of. One requirement per row, each a yes/no question against
@@ -156,12 +163,21 @@ behavior the spec forgot or a doc that drifted; deciding is the spec owner's cal
 Repeat until a round converges. What ends the loop is what the last round found, not how many
 you have run.
 
-1. Spawn a subagent (`Agent` / `Task`, `general-purpose`) and give it **only**:
+For Mode A, reuse step 2's independent reviewer for the first full pass.
+On later passes send only the planned changed and dependent rows, their
+source context and applicable dimensions. Keep the inventory check global.
+Run the full citation and verdict lint before spending a new reviewer call.
+During drafting fix mechanical defects first and retain unfinished status.
+Source changes or unknown dependencies require a full review. Never dispatch
+another reviewer merely to recover a missing citation path or repeat the
+same unresolved question.
+
+1. For each subsequent pass or Mode B spawn a fresh subagent (`Agent` / `Task`, `general-purpose`) and give it **only**:
    * the spec text
    * the document paths
    * the list of every file path in the tree (`find . -type f | sort` — names only, never
      contents)
-   * the report **with the `## Round findings` section removed**
+   * the planned report rows (all on full review) **with the `## Round findings` section removed**
    * the path to `references/dimensions.md`
    * run ID, canonical workspace, schema version, selected input/output paths and review role
 
@@ -196,10 +212,14 @@ you have run.
 4. Log the round in a `## Round log` table before deciding anything — convergence has to be
    visible to the reader, not asserted:
 
-   | Round | Status | New rows | Verdict changes | Citations rejected | Nits |
+   | Round | Status | New rows | Verdict changes | Citations rejected | Nits | Scope | Reviewed |
+
+   For new Mode A reports use full with all, or delta with comma-separated
+   reviewed IDs from the scope record. Mark a clean completed pass converged.
+   Keep existing log formats for earlier reports, Mode B and sharded reviews.
 
    Add the row **before** spawning the round's subagent, with `Status` = `reviewer dispatched`
-   and the counts blank; set it to `merged` and fill the counts when the findings come back. A
+   and the counts blank; set it to `merged` for material findings and fill the counts when the findings come back. A
    context compaction mid-round then leaves a visible marker of where the loop stood, instead of
    a round that silently ran twice or was assumed finished.
 
