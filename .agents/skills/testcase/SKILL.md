@@ -66,6 +66,10 @@ Read `references/coverage-map.md` (plus `i18n-jp.md` if Japanese text) and work 
 
 Requirement is a design (Figma link, mockup, screenshot)? Read `references/design-validation.md` as well. It gates first — a frame is a requirement only when named, versioned, approved and mapped — then adds the dimensions a frame hides (empty, overflow, focus, dark mode). Discrepancies go in **this same table, all eleven columns**, with `Req` = `D<n>`; step 6's `--requirements` then reports any `D<n>` nothing traces to. Categorise design cases by what they exercise, not as `UI` wholesale, or every one of them trips the success-path-only lint.
 
+For new reviews, follow [review packets](references/review-packets.md) before generating cases.
+Freeze obligations from two independent source-only maps. Resolve genuine ambiguities at the source.
+Retain the legacy completion check for earlier review logs.
+
 ### 3. Generate pass-1 test cases
 
 Write to `$TESTCASES` unless the user explicitly names a path.
@@ -76,7 +80,7 @@ Everything else is a working artifact under `$TESTCASE_DIR` (CSV, review finding
 
 Step-1 IDs go to `$GOAL_DIR/reqs.txt` for this run; reuse existing IDs; do not replace the full list with this invocation's subset.
 
-The coverage map stays in the reply; persist only on request, to `$TESTCASE_DIR/coverage-map.md`.
+Keep scope and witness files in the selected run. The narrative map stays in the reply; persist only on request, to `$TESTCASE_DIR/coverage-map.md`.
 
 | ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | Distinguishes from | Priority | Automatable | Evidence |
 | -- | --- | -------- | --------- | ------------- | ----- | --------------- | ------------------ | -------- | ----------- | -------- |
@@ -129,9 +133,9 @@ No duplicate cases to inflate the count. One distinct behavior or risk per case.
 **The core purpose of this skill. Never skip it.**
 
 Passing draft generation directly to the user stops this workflow early.
-Once pass 1 exists, the same controller starts round 1 in this turn. A
-diagnostic lint before review can expose gaps for the controller to investigate.
-Its nonzero exit is expected on drafts and does not stop reviewer dispatch.
+Once pass 1 exists, run the complete lint and obligation checks in [review packets](references/review-packets.md).
+Fix gaps together and dispatch both reviewers in this turn. Pause unresolved ambiguity under the rules below.
+Use the full frozen draft first. On later rounds, both reviewers focus on the computed impact set and its dependencies.
 
 Discover the host's independent-agent interface, including delegated worker
 tools and host-provided review sessions. Start two read-only reviewers with
@@ -158,7 +162,10 @@ Run **two reviewers per round, in parallel**, each carrying the Arithmetic lens 
 
 Each returns only: (1) dimensions with no case, (2) duplicates, (3) weak cases — vague steps, missing/untestable expected result, no traceability, (4) expected results contradicting the requirement. Merge the two, drop overlap.
 
-**Repeat until a round converges** — adds no case, changes no expected result. Strip the previous round's notes first; a reviewer that sees them agrees instead of re-deriving. No fixed cap: P0/P1 gaps mean another round, P2 wording tweaks end the loop. Rounds do not stop because a number was reached — if P0/P1 gaps are still appearing at round 4, run round 5, and if you are made to stop while they are, report the loop **unconverged** rather than finished. Stopping early and converging are different outcomes and never share a word.
+**Converge on evidence.** No new case, changed expected result or unresolved P0/P1 finding.
+P2 wording alone ends review. Strip prior notes. A repeated draft, recurring fault after rebuild or
+unchanged disputed evidence calls for diagnosis, never another identical dispatch. Record a pause
+when blocked. A smaller packet or a round count can never establish convergence.
 
 **Log every round** in `$TESTCASE_DIR/rounds.md`, one row per round, before starting the next:
 
@@ -228,7 +235,10 @@ python3 scripts/summarize.py "$TESTCASES" --csv "$TESTCASE_DIR/out.csv"        #
 python3 scripts/summarize.py --diff "$TESTCASE_DIR/previous.md" "$TESTCASES"
 ```
 
-**Completion check — required, and the one that decides whether the run is finished:**
+**Completion check.** For new reviews first require a successful packet check for the reviewed
+draft. Repeat the packet command with the same inputs and predecessor, replacing `--out` with
+`--check` against its saved JSON. Then run the full legacy completion command. A pause always uses
+the command below even if coverage has gaps. No new artifacts are required to read historical logs.
 
 ```bash
 python3 scripts/summarize.py "$TESTCASES" --requirements "$GOAL_DIR/reqs.txt" --rounds "$TESTCASE_DIR/rounds.md"
