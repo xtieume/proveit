@@ -196,10 +196,40 @@ The profile keys you edit here are plain JSON: each check is
 under `checks`, and each gate is a gate name mapped to a list of check names,
 `"gates": {"test": ["<name>"]}`. Build and lint are ordinary named checks; gate
 them under their own gate name only if you want them enforced, and keep ones
-that need a device, secret or service out of every blocking gate. To reuse a
+that need a device, secret or service out of every blocking gate. Every check
+you declare must then land in some gate or be excused: `status` lists each
+`checks` entry that is in no gate at all (`ungated_check`). Put each in the
+`test`, `build` or `lint` gate it belongs to — a project with twenty real host
+tests must gate those twenty, not leave them loose while only a harness
+self-test is gated (**a test of the harness itself is never the project's test
+gate**) — or, for one you deliberately keep out of every gate (a device test, a
+slow nightly suite), give it a reason in `profile.ungated`, a map of check name
+to reason: `"ungated": {"host-device": "needs a connected board; runs in the hardware job"}`. To reuse a
 project's own rule or skill instead of a generated default, map its role in
 `.harness/bindings.json`, keyed by the numbered rule role or the skill role,
 for example `{"rules": {"03-testing": "03-project-testing"}, "skills": {"review-code": "review-change"}}`.
+
+### A project that already has its own harness
+
+When the project already ships a working harness (its own `.harness/profile.json`
+of a different shape, its own `scripts/harness` or other launcher, its own
+rules and lifecycle skills), that existing setup is the authority — add only
+what is genuinely missing, never a parallel copy:
+
+- **Its launcher is not ours.** A project's `scripts/harness` may not accept
+  `lint`, `gate test` or `verify`; before any generated rule, skill or CI text
+  tells a reader to run a command, run that exact command yourself and confirm
+  it works (not `invalid choice`). Reference the project's real commands, and
+  wire its real checks into the gates (above) rather than gating only this
+  skill's own self-test.
+- **Keep their rules and skills canonical.** Bind each role to the existing file
+  through `.harness/bindings.json` instead of generating a default beside it.
+  Do not inject a second workflow into a skill that already documents its own,
+  and do not add a rule whose leading number collides with an existing one
+  (`01-architecture` next to `01-hal`). Renumber or bind.
+- **Do not guess the language.** The generated managed block states the
+  languages; set them from what the project actually is, not from whichever
+  manifest discovery happened to find first.
 
 ## Confirm setup is actually complete
 
@@ -231,6 +261,10 @@ once `sync` has refreshed the index. It exits non-zero while any hold:
   `.gitlab/proveit.yml`) runs the `test` gate or the project's own test command,
   and no reason is recorded. Either `gates.py test` or the raw command (for
   example `go test ./...`) counts; a commented-out line does not.
+- `ungated_check: <name>`: a check declared in `checks` sits in no gate. Gate it
+  (test/build/lint) or give it a reason in `profile.ungated`. This is what stops
+  a project with an existing harness from looking complete while most of its real
+  checks run in no gate.
 
 For a genuine exception (an empty project, a project that has product code but
 no tests yet, or a toolchain you cannot install here), record the reason under

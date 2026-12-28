@@ -733,6 +733,24 @@ def completion_report(root):
                 targets.append(" ".join(check["argv"]))
         item("no_ci_test", not ci_runs_test(root, targets),
              "no CI file runs the test gate or the project's test command (comments do not count)")
+    # Every declared check must land in a gate or carry an explicit reason, so a
+    # project cannot look complete while real checks (its own tests, a harness
+    # self-test counted as if it were the project's) sit in no gate at all.
+    excused = profile.get("ungated", {})
+    if not isinstance(excused, dict) or any(not isinstance(v, str) or not v.strip()
+                                            for v in excused.values()):
+        raise ValueError("profile.ungated must map check names to non-empty reasons")
+    gated = {name for stage in gates.values() if isinstance(stage, list) for name in stage}
+    for name in sorted(checks):
+        if name in gated:
+            continue
+        if name in excused:
+            waived.append(f"ungated:{name}: {excused[name]}")
+        else:
+            blockers.append(f"ungated_check: {name} is declared but in no gate; "
+                            "put it in the test, build or lint gate it belongs to "
+                            "(a harness self-test is not the project's tests), "
+                            "or record a reason for it in profile.ungated")
     return blockers, waived
 
 
@@ -776,7 +794,11 @@ def main():
             for note in blockers:
                 print("not complete:", note)
             if not blockers:
-                print("complete: every mechanical readiness check passes or is waived")
+                if waived:
+                    print(f"complete with {len(waived)} waived check(s): "
+                          "every other mechanical readiness check passes")
+                else:
+                    print("complete: every mechanical readiness check passes")
             return 2 if blockers else 0
         with project_lock(root):
             status = reconcile(root, args)

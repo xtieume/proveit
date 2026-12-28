@@ -641,7 +641,10 @@ class HarnessTest(unittest.TestCase):
         # Record a deliberate failure of the same command: now it is proven.
         (self.root / "ran.ok").unlink()
         self.assertNotEqual(self.run_gate("test"), 0)
-        self.cli("status")  # exit 0: ledger has both a pass and a fail
+        proven = self.cli("status")  # exit 0: ledger has both a pass and a fail
+        # A clean pass with no waiver says so plainly, not "with N waived".
+        self.assertIn("complete: every mechanical readiness check passes", proven)
+        self.assertNotIn("waived", proven)
         # An empty project is still a valid path when each gap has a stated reason.
         other = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(other, ignore_errors=True))
@@ -658,6 +661,32 @@ class HarnessTest(unittest.TestCase):
                                "status", "--root", str(other)], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("waived", done.stdout)
+        # Exit 0 but the summary must disclose the waiver count, not read as a clean pass.
+        self.assertIn("complete with 2 waived check(s)", done.stdout)
+
+    def test_declared_check_outside_every_gate_blocks(self):
+        # A project with real checks in no gate must not read as complete; the
+        # classic trap is 20 project tests ungated while only a harness self-test
+        # is gated. Each ungated check blocks until gated or given a reason.
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["checks"] = {"unit": {"cwd": ".", "argv": ["true"], "timeout": 60},
+                          "host-games": {"cwd": ".", "argv": ["true"], "timeout": 60}}
+        data["gates"] = {"test": ["unit"]}
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        report = self.cli("status", code=2)
+        self.assertIn("ungated_check: host-games", report)
+        self.assertNotIn("ungated_check: unit", report)  # unit is gated
+        # A per-check reason in profile.ungated turns the block into a visible waiver.
+        data = json.loads(profile.read_bytes())
+        data["ungated"] = {"host-games": "slow integration suite; run nightly, not in the PR gate"}
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        report = self.cli("status", code=2)  # still blocked on no_test_run, but not ungated
+        self.assertNotIn("ungated_check", report)
+        self.assertIn("ungated:host-games", report)
 
     def test_ci_runs_test_detects_real_jobs_not_comments(self):
         targets = ["gates.py test", "go test ./..."]
