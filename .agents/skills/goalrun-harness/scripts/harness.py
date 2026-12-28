@@ -721,25 +721,38 @@ def completion_report(root):
     item("no_tests", not test_checks,
          "no check in the test gate; wire a test command traced to the project or record a reason")
 
-    def runnable(name):
-        # What gates.py accepts: a known check or runner with a non-empty argv it can run.
-        check = definition(name)
-        return (isinstance(check, dict) and isinstance(check.get("argv"), list)
-                and check["argv"] and resolvable(root, check))
-
-    broken = []
+    # Defer structural validation to gates.py itself rather than re-deriving its
+    # rules: a stage it cannot plan cannot run, whatever the cause (bad timeout,
+    # cwd, argv, areas, a duplicate or unknown name, a non-list stage). --plan
+    # validates and prints the names without running any project command.
+    gates_tool = Path(__file__).with_name("gates.py")
+    rejected, rejected_stages = [], set()
     for stage, names in gates.items():
-        if not isinstance(names, list):
-            broken.append(stage)                 # a malformed gate: gates.py cannot enumerate it
-            continue
-        broken += [name for name in names if not runnable(name)]
-    broken = sorted(set(broken))
-    item("untested", bool(broken), "gated checks cannot run as declared: " + ", ".join(broken))
+        if not names:
+            continue                             # an empty stage keeps its existing handling
+        plan = subprocess.run([sys.executable, "-I", str(gates_tool), stage, "--plan"],
+                              cwd=root, capture_output=True, text=True)
+        if plan.returncode != 0:
+            reason = (plan.stderr.strip().splitlines() or ["rejected by gates.py"])[-1]
+            rejected.append(f"{stage}: {reason}")
+            rejected_stages.add(stage)
+    # --plan accepts a well-formed stage but does not check whether each program
+    # can actually be executed, so resolvable() still guards that.
+    unexecutable = sorted({name for stage, names in gates.items() if isinstance(names, list)
+                           for name in names
+                           if isinstance(definition(name), dict) and not resolvable(root, definition(name))})
+    detail = []
+    if rejected:
+        detail.append("gates.py cannot plan " + "; ".join(sorted(rejected)))
+    if unexecutable:
+        detail.append("program cannot run: " + ", ".join(unexecutable))
+    item("untested", bool(detail), " / ".join(detail))
     # status cannot see whether a command exercises anything, so it reads the
     # ledger gates.py writes when it actually runs a check. A real test must
     # produce both a pass and a deliberate failure of the same command; a gate
     # that can only ever exit 0 (no tests) cannot, and stays blocked.
-    unproven = sorted(name for name in test_checks if name not in broken and not proven(name))
+    unproven = sorted(name for name in test_checks if name not in unexecutable
+                      and "test" not in rejected_stages and not proven(name))
     item("no_test_run", bool(unproven),
          "the test gate is not proven by real runs: " + ", ".join(unproven)
          + "; run it with gates.py for a real pass and for a deliberate failure of the same command, "

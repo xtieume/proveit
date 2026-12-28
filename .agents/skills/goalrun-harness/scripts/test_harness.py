@@ -795,6 +795,61 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("removed-build", report)
         self.assertIn("halfwired", report)
 
+    def test_status_blocks_every_gate_gates_py_rejects(self):
+        # status must never read "ready" for a gate gates.py would refuse to plan.
+        # Each mutation breaks the build check (or the gate list) the way gates.py
+        # rejects; status must stay blocked, matching gates.py exit != 0.
+        py = sys.executable
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        base = json.loads(profile.read_bytes())
+        base["discovery"] = "manual"
+        base["checks"] = {"unit": {"cwd": ".", "argv": ["sh", "-c", "test -f ran.ok"], "timeout": 60},
+                          "b": {"cwd": ".", "argv": [py, "-c", "pass"], "timeout": 60}}
+        base["gates"] = {"test": ["unit"], "build": ["b"]}
+        base["completion"] = {"generic_overview": "scaffold", "no_ci_test": "scaffold"}
+        profile.write_text(json.dumps(base))
+        self.cli("sync")
+        # Prove the test gate so only the mutated build gate can block the run.
+        (self.root / "ran.ok").write_text("")
+        self.assertEqual(self.run_gate("test"), 0)
+        (self.root / "ran.ok").unlink()
+        self.assertNotEqual(self.run_gate("test"), 0)
+        (self.root / "ran.ok").write_text("")             # a clean pass stays recorded
+        self.assertEqual(self.run_gate("test"), 0)
+        self.assertEqual(self.cli("status", code=0) and True, True)  # unmutated: complete
+
+        def gate_rc(stage):
+            return subprocess.run([py, str(Path(__file__).with_name("gates.py")), stage],
+                                  cwd=self.root, capture_output=True, text=True).returncode
+
+        import copy
+        mutations = {
+            "timeout zero": lambda p: p["checks"]["b"].update(timeout=0),
+            "timeout string": lambda p: p["checks"]["b"].update(timeout="5"),
+            "cwd outside project": lambda p: p["checks"]["b"].update(cwd=".."),
+            "cwd absolute": lambda p: p["checks"]["b"].update(cwd="/tmp"),
+            "argv empty element": lambda p: p["checks"]["b"].update(argv=[py, ""]),
+            "argv is a string": lambda p: p["checks"]["b"].update(argv="true"),
+            "undeclared area": lambda p: p["checks"]["b"].update(areas=["zzz"]),
+            "duplicate in build gate": lambda p: p["gates"].update(build=["b", "b"]),
+            "non-list stage": lambda p: p["gates"].update(build="oops"),
+        }
+        for name, mutate in mutations.items():
+            data = copy.deepcopy(base)
+            mutate(data)
+            profile.write_text(json.dumps(data))
+            self.assertNotEqual(gate_rc("build"), 0, f"{name}: gates.py should reject")
+            self.cli("status", code=2)                    # status must block in lockstep
+        # A mutation on the test gate itself must block too.
+        for name, mutate in {"test timeout zero": lambda p: p["checks"]["unit"].update(timeout=0),
+                             "test duplicate": lambda p: p["gates"].update(test=["unit", "unit"])}.items():
+            data = copy.deepcopy(base)
+            mutate(data)
+            profile.write_text(json.dumps(data))
+            self.assertNotEqual(gate_rc("test"), 0, f"{name}: gates.py should reject")
+            self.cli("status", code=2)
+
     def test_gate_ledger_ignored_on_init_and_sync(self):
         # A project set up with init (or upgraded with sync) runs a gate and gets
         # an untracked .harness/gate-runs.json; without the ignore, push.py clean()
