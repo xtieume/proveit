@@ -25,6 +25,19 @@ class Runner(unittest.TestCase):
             os.utime(p, ns=(stamp, stamp))
             self.assertEqual(checker(cmd, tmp, []), 9)
 
+    def test_nested_case_timeout(self):
+        tools = skills / "goalrun-harness/scripts"
+        gate = runpy.run_path(str(tools / "gates.py"))["run_check"]
+        task = 'import time; open("ready","w").close(); time.sleep(1.5); open("leak","w").close()'
+        wrapper = (f'import runpy,sys;runpy.run_path({str(tools / "check.py")!r})'
+                   f'["run_case"]([sys.executable,"-c",{task!r}], 10)')
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                gate([sys.executable, "-c", wrapper], tmp, 1, stderr=subprocess.DEVNULL)
+            self.assertTrue((Path(tmp) / "ready").exists())
+            time.sleep(1.6)
+            self.assertFalse((Path(tmp) / "leak").exists())
+
     def test_interrupt(self):
         runner = skills/"goalrun-harness/scripts/check.py"
         with tempfile.TemporaryDirectory() as tmp:

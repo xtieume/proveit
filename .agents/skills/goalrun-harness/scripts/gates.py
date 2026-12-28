@@ -107,16 +107,13 @@ def run_check(argv, cwd, timeout, *, ui_producer=False, **kwargs):
                     subprocess.run(["taskkill.exe", "/PID", str(child.pid), "/T", "/F"],
                                    stdin=subprocess.DEVNULL, timeout=10)
                 else:
-                    wrapper = Path(__file__).with_name("ui_evidence.py")
-                    is_wrapper = list(map(os.fspath, argv)) == [sys.executable, "-I", str(wrapper)]
-                    if is_wrapper or ui_producer:
-                        # Give the wrapper time to reap, and the producer time to
-                        # close browser processes it launched in other groups.
-                        os.killpg(child.pid, signal.SIGINT)
-                        try:
-                            child.wait(timeout=3 if is_wrapper else 1)
-                        except subprocess.TimeoutExpired:
-                            pass
+                    # Supervisors may own other process groups. Give their
+                    # cleanup handlers time to stop those children first.
+                    os.killpg(child.pid, signal.SIGINT)
+                    try:
+                        child.wait(timeout=1 if ui_producer else 3)
+                    except subprocess.TimeoutExpired:
+                        pass
                     os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass  # The group exited between the timed wait and the kill.
