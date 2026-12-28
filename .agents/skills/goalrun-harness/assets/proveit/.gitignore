@@ -2,3 +2,4 @@ __pycache__/
 .env
 .testcases/runs/
 .testcases/goalrun.lock
+.harness/gate-runs.json

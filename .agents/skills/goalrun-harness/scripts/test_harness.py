@@ -1,9 +1,16 @@
+import importlib.util
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+
+_spec = importlib.util.spec_from_file_location("harness", Path(__file__).with_name("harness.py"))
+harness = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(harness)
 
 
 class HarnessTest(unittest.TestCase):
@@ -582,6 +589,414 @@ class HarnessTest(unittest.TestCase):
             (self.root / "docs").symlink_to(other)
             self.cli("feature", "--title", "A", code=2)
             self.assertEqual(list(Path(other).iterdir()), [])
+
+    def test_workflow_reports_configured_checks_without_module(self):
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["checks"] = {"unit": {"cwd": ".", "argv": ["echo", "ok"], "timeout": 60}}
+        data["gates"] = {"test": ["unit"]}
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        guide = (self.root / ".harness/workflow.md").read_text()
+        self.assertNotIn("No module detected. Configure a runner", guide)
+        self.assertIn("No module auto-detected", guide)
+
+    def wire_test_gate(self, argv):
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["checks"] = {"unit": {"cwd": ".", "argv": argv, "timeout": 60}}
+        data["gates"] = {"test": ["unit"]}
+        profile.write_text(json.dumps(data))
+
+    def test_status_requires_real_wiring(self):
+        self.cli("init")
+        # Empty frame: no test gate and the default overview block the run.
+        report = self.cli("status", code=2)
+        self.assertIn("no_tests", report)
+        self.assertIn("generic_overview", report)
+        # A declared but unrunnable command is caught too.
+        self.wire_test_gate(["definitely-not-a-real-cmd-xyz"])
+        self.cli("sync")
+        self.assertIn("untested", self.cli("status", code=2))
+
+    def run_gate(self, stage):
+        return subprocess.run([sys.executable, str(Path(__file__).with_name("gates.py")), stage],
+                              cwd=self.root, capture_output=True, text=True).returncode
+
+    def test_status_passes_when_wired_or_waived(self):
+        self.cli("init")
+        # A command that passes or fails by a flag file, so the same command can
+        # produce both the real pass and the deliberate failure status requires.
+        self.wire_test_gate(["sh", "-c", "test -f ran.ok"])
+        rule = self.root / ".agents/rules/00-project-overview.md"
+        rule.write_text("---\ndescription: Project entry points\n---\n# This project\n\nReal modules here.\n")
+        self.put(".github/workflows/test.yml",
+                 "jobs:\n  test:\n    steps:\n      - run: python3 -I .harness/tools/gates.py test\n")
+        self.cli("sync")
+        # A runnable, unrun test gate is still blocked: self-attestation is gone.
+        self.assertIn("no_test_run", self.cli("status", code=2))
+        # A single real pass is not enough; a gate that only ever exits 0 is vacuous.
+        (self.root / "ran.ok").write_text("")
+        self.assertEqual(self.run_gate("test"), 0)
+        self.assertIn("no_test_run", self.cli("status", code=2))
+        # Record a deliberate failure of the same command: now it is proven.
+        (self.root / "ran.ok").unlink()
+        self.assertNotEqual(self.run_gate("test"), 0)
+        proven = self.cli("status")  # exit 0: ledger has both a pass and a fail
+        # A clean pass with no waiver says so plainly, not "with N waived".
+        self.assertIn("complete: every mechanical readiness check passes", proven)
+        self.assertNotIn("waived", proven)
+        # An empty project is still a valid path when each gap has a stated reason.
+        other = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(other, ignore_errors=True))
+        subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                        "init", "--root", str(other)], check=True, capture_output=True)
+        profile = other / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["completion"] = {"no_tests": "scaffold only; no runnable tests yet",
+                              "generic_overview": "empty project; nothing to describe"}
+        profile.write_text(json.dumps(data))
+        subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                        "sync", "--root", str(other)], check=True, capture_output=True)
+        done = subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                               "status", "--root", str(other)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("waived", done.stdout)
+        # Exit 0 but the summary must disclose the waiver count, not read as a clean pass.
+        self.assertIn("complete with 2 waived check(s)", done.stdout)
+
+    def test_declared_check_outside_every_gate_blocks(self):
+        # A project with real checks in no gate must not read as complete; the
+        # classic trap is 20 project tests ungated while only a harness self-test
+        # is gated. Each ungated check blocks until gated or given a reason.
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["checks"] = {"unit": {"cwd": ".", "argv": ["true"], "timeout": 60},
+                          "host-games": {"cwd": ".", "argv": ["true"], "timeout": 60}}
+        data["gates"] = {"test": ["unit"]}
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        report = self.cli("status", code=2)
+        self.assertIn("ungated_check: host-games", report)
+        self.assertNotIn("ungated_check: unit", report)  # unit is gated
+        # A per-check reason in profile.ungated turns the block into a visible waiver.
+        data = json.loads(profile.read_bytes())
+        data["ungated"] = {"host-games": "slow integration suite; run nightly, not in the PR gate"}
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        report = self.cli("status", code=2)  # still blocked on no_test_run, but not ungated
+        self.assertNotIn("ungated_check", report)
+        self.assertIn("ungated:host-games", report)
+
+    def test_ci_runs_test_detects_real_jobs_not_comments(self):
+        targets = [["gates.py", "test"], ["go", "test", "./..."]]
+        # A commented-out command must not count as a CI test job.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      # - run: go test ./...\n      - run: echo build\n")
+        self.assertFalse(harness.ci_runs_test(self.root, targets))
+        # The project's own test command run directly (not via gates.py) counts.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: go test ./...\n")
+        self.assertTrue(harness.ci_runs_test(self.root, targets))
+        # So does invoking the gate wrapper.
+        self.put(".github/workflows/ci.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: python3 -I .harness/tools/gates.py test\n")
+        self.assertTrue(harness.ci_runs_test(self.root, targets))
+
+    def test_status_matches_ci_test_with_quoted_args(self):
+        # The test command's argv carries a quoted argument. Joining argv with
+        # spaces and substring-searching the CI file missed the real job because
+        # the CI keeps the quotes; token matching sees it.
+        self.cli("init")
+        self.wire_test_gate(["pytest", "-k", "not slow"])
+        self.put(".github/workflows/test.yml",
+                 'jobs:\n  t:\n    steps:\n      - run: pytest -k "not slow"\n')
+        self.cli("sync")
+        report = self.cli("status", code=2)   # other gaps remain; the CI job is detected
+        self.assertNotIn("no_ci_test", report)
+
+    def _wire_runner_gate(self, argv, stage="test"):
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        # A gate name defined only under verification.runners, never in checks.
+        data.setdefault("verification", {})["runners"] = {
+            "suite": {"cwd": ".", "argv": argv, "timeout": 60}}
+        data["gates"] = {stage: ["suite"]}
+        profile.write_text(json.dumps(data))
+
+    def test_runner_gate_is_recorded_and_proven(self):
+        # A test gate pointing at a verification.runners entry must be recorded by
+        # gates.py and read by status just like a checks entry, or it can never
+        # complete.
+        self.cli("init")
+        self._wire_runner_gate(["sh", "-c", "test -f ran.ok"])
+        rule = self.root / ".agents/rules/00-project-overview.md"
+        rule.write_text("---\ndescription: Project entry points\n---\n# This project\n\nReal modules here.\n")
+        self.put(".github/workflows/test.yml",
+                 "jobs:\n  t:\n    steps:\n      - run: sh -c 'test -f ran.ok'\n")
+        self.cli("sync")
+        (self.root / "ran.ok").write_text("")
+        self.assertEqual(self.run_gate("test"), 0)        # recorded pass
+        (self.root / "ran.ok").unlink()
+        self.assertNotEqual(self.run_gate("test"), 0)     # recorded deliberate failure
+        report = self.cli("status")                       # exit 0: runner recognised and proven
+        self.assertIn("complete", report)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_runner_gate_without_exec_is_reported(self):
+        # A runner whose program is not executable must block, not be silently
+        # skipped because the name is absent from checks.
+        self.cli("init")
+        (self.root / "bin").mkdir()
+        (self.root / "bin/run.sh").write_text("#!/bin/sh\n")   # left non-executable
+        self._wire_runner_gate(["bin/run.sh"])
+        self.cli("sync")
+        report = self.cli("status", code=2)
+        self.assertIn("untested", report)
+        self.assertIn("suite", report)
+
+    def test_record_run_binds_outcome_to_the_command(self):
+        # A synthetic delivery step (harness-sync) shares no definition with a
+        # project check of the same name; its exit must not be recorded for that
+        # check, or a check that never really ran looks like it passed.
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["checks"] = {"noop": {"cwd": ".", "argv": ["true"], "timeout": 60},
+                          "harness-sync": {"cwd": ".", "argv": ["false"], "timeout": 60}}
+        data["gates"] = {"pre-push": ["noop"]}
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        # pre-push prepends the synthetic harness-sync step; running it must not
+        # write a ledger record for the project's own "harness-sync" check.
+        self.run_gate("pre-push")
+        ledger_path = self.root / ".harness/gate-runs.json"
+        ledger = json.loads(ledger_path.read_bytes()) if ledger_path.is_file() else {}
+        self.assertNotIn("harness-sync", ledger)
+
+    def test_broken_covers_undefined_and_argvless_gate_names(self):
+        # status must refuse "ready" for exactly what gates.py would refuse to run:
+        # a gate name with no definition, or a runner with no argv.
+        self.cli("init")
+        self.wire_test_gate(["true"])
+        self.cli("sync")                       # a valid profile first
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        # Hand-edit past sync validation: a gate points at a vanished check, and a
+        # runner-backed gate has no command.
+        data["gates"]["build"] = ["removed-build"]
+        data.setdefault("verification", {})["runners"] = {"halfwired": {"cwd": ".", "timeout": 60}}
+        data["gates"]["lint"] = ["halfwired"]
+        profile.write_text(json.dumps(data))
+        report = self.cli("status", code=2)
+        self.assertIn("untested", report)
+        self.assertIn("removed-build", report)
+        self.assertIn("halfwired", report)
+
+    def test_status_blocks_every_gate_gates_py_rejects(self):
+        # status must never read "ready" for a gate gates.py would refuse to plan.
+        # Each mutation breaks the build check (or the gate list) the way gates.py
+        # rejects; status must stay blocked, matching gates.py exit != 0.
+        py = sys.executable
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        base = json.loads(profile.read_bytes())
+        base["discovery"] = "manual"
+        base["checks"] = {"unit": {"cwd": ".", "argv": ["sh", "-c", "test -f ran.ok"], "timeout": 60},
+                          "b": {"cwd": ".", "argv": [py, "-c", "pass"], "timeout": 60}}
+        base["gates"] = {"test": ["unit"], "build": ["b"]}
+        base["completion"] = {"generic_overview": "scaffold", "no_ci_test": "scaffold"}
+        profile.write_text(json.dumps(base))
+        self.cli("sync")
+        # Prove the test gate so only the mutated build gate can block the run.
+        (self.root / "ran.ok").write_text("")
+        self.assertEqual(self.run_gate("test"), 0)
+        (self.root / "ran.ok").unlink()
+        self.assertNotEqual(self.run_gate("test"), 0)
+        (self.root / "ran.ok").write_text("")             # a clean pass stays recorded
+        self.assertEqual(self.run_gate("test"), 0)
+        self.assertEqual(self.cli("status", code=0) and True, True)  # unmutated: complete
+
+        def gate_rc(stage):
+            return subprocess.run([py, str(Path(__file__).with_name("gates.py")), stage],
+                                  cwd=self.root, capture_output=True, text=True).returncode
+
+        import copy
+        mutations = {
+            "timeout zero": lambda p: p["checks"]["b"].update(timeout=0),
+            "timeout string": lambda p: p["checks"]["b"].update(timeout="5"),
+            "cwd outside project": lambda p: p["checks"]["b"].update(cwd=".."),
+            "cwd absolute": lambda p: p["checks"]["b"].update(cwd="/tmp"),
+            "argv empty element": lambda p: p["checks"]["b"].update(argv=[py, ""]),
+            "argv is a string": lambda p: p["checks"]["b"].update(argv="true"),
+            "undeclared area": lambda p: p["checks"]["b"].update(areas=["zzz"]),
+            "duplicate in build gate": lambda p: p["gates"].update(build=["b", "b"]),
+            "non-list stage": lambda p: p["gates"].update(build="oops"),
+        }
+        for name, mutate in mutations.items():
+            data = copy.deepcopy(base)
+            mutate(data)
+            profile.write_text(json.dumps(data))
+            self.assertNotEqual(gate_rc("build"), 0, f"{name}: gates.py should reject")
+            self.cli("status", code=2)                    # status must block in lockstep
+        # A mutation on the test gate itself must block too.
+        for name, mutate in {"test timeout zero": lambda p: p["checks"]["unit"].update(timeout=0),
+                             "test duplicate": lambda p: p["gates"].update(test=["unit", "unit"])}.items():
+            data = copy.deepcopy(base)
+            mutate(data)
+            profile.write_text(json.dumps(data))
+            self.assertNotEqual(gate_rc("test"), 0, f"{name}: gates.py should reject")
+            self.cli("status", code=2)
+
+    def test_gate_ledger_ignored_on_init_and_sync(self):
+        # A project set up with init (or upgraded with sync) runs a gate and gets
+        # an untracked .harness/gate-runs.json; without the ignore, push.py clean()
+        # refuses the push. The ignore must land for init and sync, not just setup.
+        for action in ("init", "sync"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                                action, "--root", str(root)], check=True, capture_output=True)
+                gi = root / ".gitignore"
+                self.assertTrue(gi.exists(), f"{action}: no .gitignore")
+                self.assertIn(b".harness/gate-runs.json", gi.read_bytes().splitlines(),
+                              f"{action}: ledger not ignored")
+                before = gi.read_bytes()
+                # A second pass changes nothing; --check never writes.
+                subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                                "sync", "--root", str(root)], capture_output=True)
+                self.assertEqual(gi.read_bytes(), before, f"{action}: second sync changed .gitignore")
+                subprocess.run([sys.executable, str(Path(__file__).with_name("harness.py")),
+                                "sync", "--check", "--root", str(root)], capture_output=True)
+                self.assertEqual(gi.read_bytes(), before, f"{action}: --check wrote .gitignore")
+
+    def test_ci_runs_test_ignores_strings_and_names(self):
+        T = "go test ./..."
+        G = "jobs:\n  t:\n    steps:\n"
+        # name, expected, kind (g=github, l=gitlab), file text, target
+        cases = [
+            # A command the CI really runs counts, however it is quoted or prefixed.
+            ("gh whole command quoted", True, "g", G + '      - run: "go test ./..."\n', T),
+            ("gh single-quoted", True, "g", G + "      - run: 'go test ./...'\n", T),
+            ("gh wrapped in bash -c", True, "g", G + "      - run: bash -c 'go test ./...'\n", T),
+            ("gh env prefix", True, "g", G + "      - run: CGO_ENABLED=0 go test ./...\n", T),
+            ("gh gate command", True, "g", G + "      - run: python3 -I .harness/tools/gates.py test\n",
+             "python3 -I .harness/tools/gates.py test"),
+            ("gh target keeps quotes", True, "g", G + '      - run: pytest -k "not slow"\n',
+             'pytest -k "not slow"'),
+            ("gitlab flow sequence", True, "l", 'test:\n  script: ["go test ./..."]\n', T),
+            ("gitlab quoted list item", True, "l", 'test:\n  script:\n    - "go test ./..."\n', T),
+            ("gitlab list at key column", True, "l", 'test:\n  script:\n  - go test ./...\n', T),
+            # A command only echoed, named or commented does not count.
+            ("gh echo unquoted", False, "g", G + "      - run: echo go test ./...\n", T),
+            ("gh echo quoted", False, "g", G + '      - run: echo "go test ./..."\n', T),
+            ("gh name after block", False, "g",
+             G + "      - run: |\n          echo hi\n        name: go test ./...\n", T),
+            ("gh printf", False, "g", G + "      - run: printf go test ./...\n", T),
+            # A trailing comment on a real run line does not count.
+            ("gh trailing comment", False, "g",
+             G + "      - run: echo skip # go test ./...\n", T),
+            # Real compound commands and block scalars still count.
+            ("gh compound with pipe", True, "g",
+             G + "      - run: cd pkg && go test ./... | tee out.log\n", T),
+            ("gh block scalar", True, "g",
+             G + "      - run: |\n          export CGO_ENABLED=0\n          go test ./...\n", T),
+            ("gitlab before_script list", True, "l",
+             "test:\n  before_script:\n    - go test ./...\n", T),
+            # Multi-line forms are joined before matching.
+            ("gh folded across lines", True, "g",
+             G + "      - run: >-\n          go test\n          ./...\n", T),
+            ("gh literal continuation", True, "g",
+             G + "      - run: |\n          go test \\\n          ./...\n", T),
+            ("gitlab multi-line array", True, "l",
+             'test:\n  script: [\n    "go test ./..."\n  ]\n', T),
+            ("gitlab array first element", True, "l",
+             'test:\n  script: ["go test ./...", "npm run build"]\n', T),
+        ]
+        for name, want, kind, text, target in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                rel = ".github/workflows/c.yml" if kind == "g" else ".gitlab-ci.yml"
+                dest = root / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(text)
+                self.assertEqual(harness.ci_runs_test(root, [shlex.split(target)]), want, name)
+
+    def test_record_run_survives_concurrent_writers(self):
+        gates = Path(__file__).with_name("gates.py")
+        (self.root / ".harness").mkdir(parents=True, exist_ok=True)
+        count = 20
+        prog = ("import sys, importlib.util;"
+                "s = importlib.util.spec_from_file_location('g', sys.argv[1]);"
+                "m = importlib.util.module_from_spec(s); s.loader.exec_module(m);"
+                "m.record_run(sys.argv[2], {'cwd': '.', 'argv': ['true']}, 0)")
+        procs = [subprocess.Popen([sys.executable, "-c", prog, str(gates), f"check{i}"],
+                                  cwd=self.root) for i in range(count)]
+        for p in procs:
+            p.wait()
+        ledger = json.loads((self.root / ".harness/gate-runs.json").read_bytes())
+        missing = [f"check{i}" for i in range(count) if f"check{i}" not in ledger]
+        self.assertEqual(missing, [], f"lost {len(missing)} of {count} concurrent records")
+
+    def test_record_run_recovers_from_killed_lock_holder(self):
+        gates = Path(__file__).with_name("gates.py")
+        (self.root / ".harness").mkdir(parents=True, exist_ok=True)
+        ready = self.root / "held.flag"
+        hold = ("import sys, time, importlib.util;"
+                "from pathlib import Path;"
+                "s = importlib.util.spec_from_file_location('g', sys.argv[1]);"
+                "m = importlib.util.module_from_spec(s); s.loader.exec_module(m);"
+                "lock = m._ledger_lock(Path(m.LEDGER)); lock.__enter__();"
+                "Path(sys.argv[2]).write_text('held'); time.sleep(120)")
+        holder = subprocess.Popen([sys.executable, "-c", hold, str(gates), str(ready)],
+                                  cwd=self.root)
+        try:
+            deadline = time.time() + 10
+            while not ready.exists() and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ready.exists(), "lock holder never started")
+            holder.kill()                       # die without releasing the lock
+            holder.wait()
+            prog = ("import sys, importlib.util;"
+                    "s = importlib.util.spec_from_file_location('g', sys.argv[1]);"
+                    "m = importlib.util.module_from_spec(s); s.loader.exec_module(m);"
+                    "m.record_run('after', {'cwd': '.', 'argv': ['true']}, 0)")
+            start = time.time()
+            subprocess.run([sys.executable, "-c", prog, str(gates)], cwd=self.root,
+                           check=True, timeout=30)
+            elapsed = time.time() - start
+        finally:
+            if holder.poll() is None:
+                holder.kill()
+                holder.wait()
+        self.assertLess(elapsed, 8, "write stalled waiting on a dead holder's lock")
+        ledger = json.loads((self.root / ".harness/gate-runs.json").read_bytes())
+        self.assertIn("after", ledger)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_resolvable_requires_executable_program(self):
+        import stat
+        note = self.root / "note.txt"
+        note.write_text("not a program\n")
+        absolute = {"cwd": ".", "argv": [str(note)]}
+        self.assertFalse(harness.resolvable(self.root, absolute))  # exists but not executable
+        note.chmod(note.stat().st_mode | stat.S_IXUSR)
+        self.assertTrue(harness.resolvable(self.root, absolute))
+        (self.root / "bin").mkdir()
+        script = self.root / "bin/run.sh"
+        script.write_text("#!/bin/sh\n")
+        relative = {"cwd": ".", "argv": ["bin/run.sh"]}
+        self.assertFalse(harness.resolvable(self.root, relative))  # exists but not executable
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+        self.assertTrue(harness.resolvable(self.root, relative))
+
+    def test_setup_declares_not_complete(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        output = self.cli("setup")
+        self.assertIn("NOT complete", output)
+        self.assertIn("not complete: no_tests", output)
 
     def test_template_gitignore_covers_setup_patterns(self):
         # Copying the shipped template set then running `init` must leave no

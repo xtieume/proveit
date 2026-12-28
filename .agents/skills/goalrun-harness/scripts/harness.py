@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -457,10 +459,10 @@ def reconcile(root, args):
         stamp = old.pop("generated_sha256", None)
         if old.get("schema") != 1 or stamp != digest(encode(old)):
             raise ValueError("manual changes or incompatible .harness/index.json; preserve and reconcile")
-    if args.action == "setup":
+    if args.action in ("setup", "init", "sync"):
         ignore = local(root, ".gitignore")
         raw = ignore.read_bytes() if ignore.exists() else b""
-        missing = [pattern for pattern in (b".testcases/runs/", b".testcases/goalrun.lock")
+        missing = [pattern for pattern in (b".testcases/runs/", b".testcases/goalrun.lock", b".harness/gate-runs.json")
                    if pattern not in raw.splitlines()]
         if missing:
             line = b"\r\n" if b"\r\n" in raw else b"\n"
@@ -636,16 +638,392 @@ def setup_summary(root):
     else:
         pending.append("no Git checkout; rerun setup after git init")
     print(f"{index['platform']}: {len(index['rules'])} rules, {len(index['skills'])} skills")
-    if not index["modules"]:
-        pending.append("no detected module; inspect project tests")
     for task in pending:
         print("agent follow-up:", task)
+    blockers, waived = completion_report(root)
+    for note in waived:
+        print("waived:", note)
+    for note in blockers:
+        print("not complete:", note)
+    if blockers or pending:
+        print("setup only scaffolded the harness; it is NOT complete. Read the project, "
+              "write its real commands and rules, then run `status` until it is clean.")
+    else:
+        print("scaffolding and mechanical checks pass; confirm the commands ran for real before reporting done.")
     return 0
+
+
+def resolvable(root, check):
+    """A declared check can run only if its directory and program resolve."""
+    cwd = (root / check.get("cwd", ".")).resolve()
+    argv = check.get("argv") or []
+    if not cwd.is_dir() or not argv:
+        return False
+    program = argv[0]
+    if Path(program).is_absolute():
+        return Path(program).is_file() and os.access(program, os.X_OK)
+    if "/" in program or program in (".", ".."):
+        target = cwd / program
+        return target.is_file() and os.access(target, os.X_OK)
+    return shutil.which(program) is not None
+
+
+def gate_signature(check):
+    """Must match gates.py: bind a recorded outcome to its command and directory."""
+    return hashlib.sha256(json.dumps([check.get("cwd", "."), check.get("argv", [])],
+                                     sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def completion_report(root):
+    """Mechanical readiness audit. Each blocker is waivable with a stated reason."""
+    index = json.loads((root / ".harness/index.json").read_bytes())
+    profile = json.loads((root / ".harness/profile.json").read_bytes())
+    waivers = profile.get("completion", {})
+    if not isinstance(waivers, dict) or any(not isinstance(v, str) or not v.strip()
+                                            for v in waivers.values()):
+        raise ValueError("profile.completion must map item names to non-empty reasons")
+    checks = profile.get("checks", {}) if isinstance(profile.get("checks"), dict) else {}
+    runners = profile.get("verification", {}).get("runners", {}) if isinstance(
+        profile.get("verification", {}).get("runners"), dict) else {}
+
+    def definition(name):           # a gate name's check, checks first then verification.runners
+        found = checks.get(name)
+        if not isinstance(found, dict):
+            found = runners.get(name)
+        return found if isinstance(found, dict) else None
+
+    gates = profile.get("gates", {}) if isinstance(profile.get("gates"), dict) else {}
+    test_checks = gates.get("test") if isinstance(gates.get("test"), list) else []
+    ledger = {}
+    ledger_path = root / ".harness/gate-runs.json"
+    if ledger_path.is_file():
+        try:
+            loaded = json.loads(ledger_path.read_bytes())
+            ledger = loaded if isinstance(loaded, dict) else {}
+        except ValueError:
+            ledger = {}
+    blockers, waived = [], []
+
+    def item(key, failed, message):
+        if not failed:
+            return
+        (waived.append(f"{key}: {waivers[key]} [{message}]") if key in waivers
+         else blockers.append(f"{key}: {message}"))
+
+    def proven(name):
+        # A real pass and a deliberate failure of the exact current command.
+        check = definition(name)
+        entry = ledger.get(name)
+        return (isinstance(check, dict) and isinstance(entry, dict)
+                and entry.get("sig") == gate_signature(check)
+                and entry.get("pass") and entry.get("fail"))
+
+    item("no_tests", not test_checks,
+         "no check in the test gate; wire a test command traced to the project or record a reason")
+
+    # Defer structural validation to gates.py itself rather than re-deriving its
+    # rules: a stage it cannot plan cannot run, whatever the cause (bad timeout,
+    # cwd, argv, areas, a duplicate or unknown name, a non-list stage). --plan
+    # validates and prints the names without running any project command.
+    gates_tool = Path(__file__).with_name("gates.py")
+    rejected, rejected_stages = [], set()
+    for stage, names in gates.items():
+        if not names:
+            continue                             # an empty stage keeps its existing handling
+        plan = subprocess.run([sys.executable, "-I", str(gates_tool), stage, "--plan"],
+                              cwd=root, capture_output=True, text=True)
+        if plan.returncode != 0:
+            reason = (plan.stderr.strip().splitlines() or ["rejected by gates.py"])[-1]
+            rejected.append(f"{stage}: {reason}")
+            rejected_stages.add(stage)
+    # --plan accepts a well-formed stage but does not check whether each program
+    # can actually be executed, so resolvable() still guards that.
+    unexecutable = sorted({name for stage, names in gates.items() if isinstance(names, list)
+                           for name in names
+                           if isinstance(definition(name), dict) and not resolvable(root, definition(name))})
+    detail = []
+    if rejected:
+        detail.append("gates.py cannot plan " + "; ".join(sorted(rejected)))
+    if unexecutable:
+        detail.append("program cannot run: " + ", ".join(unexecutable))
+    item("untested", bool(detail), " / ".join(detail))
+    # status cannot see whether a command exercises anything, so it reads the
+    # ledger gates.py writes when it actually runs a check. A real test must
+    # produce both a pass and a deliberate failure of the same command; a gate
+    # that can only ever exit 0 (no tests) cannot, and stays blocked.
+    unproven = sorted(name for name in test_checks if name not in unexecutable
+                      and "test" not in rejected_stages and not proven(name))
+    item("no_test_run", bool(unproven),
+         "the test gate is not proven by real runs: " + ", ".join(unproven)
+         + "; run it with gates.py for a real pass and for a deliberate failure of the same command, "
+           "or record a reason")
+    overview = index.get("workflow", {}).get("rules", {}).get("00-project-overview")
+    overview_path = index.get("rules", {}).get(overview, {}).get("path") if overview else None
+    item("generic_overview", bool(overview_path) and overview_path in index.get("scaffolds", {}),
+         "00-project-overview is still the shipped frame; rewrite it for this project")
+    if test_checks:
+        targets = [["gates.py", "test"]]
+        for name in test_checks:
+            check = definition(name)
+            if isinstance(check, dict) and check.get("argv"):
+                targets.append(list(check["argv"]))
+        item("no_ci_test", not ci_runs_test(root, targets),
+             "no CI file runs the test gate or the project's test command (comments do not count)")
+    # Every declared check must land in a gate or carry an explicit reason, so a
+    # project cannot look complete while real checks (its own tests, a harness
+    # self-test counted as if it were the project's) sit in no gate at all.
+    excused = profile.get("ungated", {})
+    if not isinstance(excused, dict) or any(not isinstance(v, str) or not v.strip()
+                                            for v in excused.values()):
+        raise ValueError("profile.ungated must map check names to non-empty reasons")
+    gated = {name for stage in gates.values() if isinstance(stage, list) for name in stage}
+    for name in sorted(checks):
+        if name in gated:
+            continue
+        if name in excused:
+            waived.append(f"ungated:{name}: {excused[name]}")
+        else:
+            blockers.append(f"ungated_check: {name} is declared but in no gate; "
+                            "put it in the test, build or lint gate it belongs to "
+                            "(a harness self-test is not the project's tests), "
+                            "or record a reason for it in profile.ungated")
+    return blockers, waived
+
+
+def _split_segments(value):
+    """Shell command segments a single CI value runs. Strips one layer of matching
+    outer quotes around the whole value (so `run: "go test"` really runs `go test`),
+    drops an end-of-line `#` comment outside quotes, and splits on `&&`, `||`, `;`
+    and `|` outside quotes. Quotes inside a segment are kept so a target that itself
+    contains quotes (e.g. `pytest -k "not slow"`) still matches verbatim. Segments
+    whose first word is `echo`, `printf` or `:` are dropped: they only print."""
+    v = value.strip()
+    if len(v) >= 2 and v[0] in "\"'" and v[-1] == v[0]:
+        v = v[1:-1]
+    segments, buf, quote, i, n = [], [], None, 0, len(v)
+    while i < n:
+        c = v[i]
+        if quote:
+            buf.append(c)
+            if c == quote:
+                quote = None
+            i += 1
+        elif c in "\"'":
+            quote = c
+            buf.append(c)
+            i += 1
+        elif c == "#" and (not buf or buf[-1].isspace()):  # end-of-line comment
+            break
+        elif v[i:i + 2] in ("&&", "||"):
+            segments.append("".join(buf))
+            buf = []
+            i += 2
+        elif c in ";|":
+            segments.append("".join(buf))
+            buf = []
+            i += 1
+        else:
+            buf.append(c)
+            i += 1
+    segments.append("".join(buf))
+    out = []
+    for seg in (s.strip() for s in segments):
+        if seg and seg.split(None, 1)[0] not in ("echo", "printf", ":"):
+            out.append(seg)
+    return out
+
+
+def _fold_block(style, lines):
+    """A YAML block scalar body as command lines. `|` (literal) keeps each line but
+    joins a shell continuation that ends in a backslash; `>` (folded) joins lines at
+    the block indent into one command, a blank line breaks, a more-indented line
+    stays on its own line."""
+    indents = [len(l) - len(l.lstrip()) for l in lines if l.strip()]
+    block = min(indents) if indents else 0
+    out = []
+    if style == ">":
+        buf = []
+        for line in lines:
+            if not line.strip():
+                if buf:
+                    out.append(" ".join(buf))
+                    buf = []
+            elif len(line) - len(line.lstrip()) > block:
+                if buf:
+                    out.append(" ".join(buf))
+                    buf = []
+                out.append(line.strip())
+            else:
+                buf.append(line.strip())
+        if buf:
+            out.append(" ".join(buf))
+    else:
+        pending = ""
+        for line in lines:
+            if not line.strip():
+                if pending:
+                    out.append(pending)
+                    pending = ""
+                continue
+            content = line.strip()
+            if content.endswith("\\"):
+                pending += content[:-1]
+            else:
+                out.append(pending + content)
+                pending = ""
+        if pending:
+            out.append(pending)
+    return out
+
+
+def _bracket_open(text):
+    """True if a flow sequence `[ ... ]` is still unclosed, ignoring brackets in quotes."""
+    depth, quote = 0, None
+    for c in text:
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "\"'":
+            quote = c
+        elif c == "[":
+            depth += 1
+        elif c == "]":
+            depth -= 1
+    return depth > 0
+
+
+def _flow_items(text):
+    """Elements of a (possibly multi-line) flow sequence, split on commas outside quotes."""
+    inner = text.strip()
+    if inner[:1] == "[" and inner[-1:] == "]":
+        inner = inner[1:-1]
+    items, buf, quote = [], [], None
+    for c in inner:
+        if quote:
+            buf.append(c)
+            quote = None if c == quote else quote
+        elif c in "\"'":
+            quote = c
+            buf.append(c)
+        elif c == ",":
+            items.append("".join(buf))
+            buf = []
+        else:
+            buf.append(c)
+    items.append("".join(buf))
+    return [s.strip() for s in items if s.strip()]
+
+
+def _ci_executed(text):
+    """Command strings a CI file actually executes, so a command only named, echoed
+    as a string, or trailing a comment never counts. Reads GitHub `run:` and GitLab
+    `script`/`before_script`/`after_script` values (inline, flow sequence, block
+    scalar or list item), joining multi-line forms before splitting; not a full YAML
+    parser. The key column is the keyword's own column, so a `- run:` block scalar
+    stops before a later `name:` at the step's indentation."""
+    indent = lambda line: len(line) - len(line.lstrip())
+    key = re.compile(r"^(\s*(?:-\s+)?)(run|script|before_script|after_script)\s*:\s*(.*)$")
+    lines = text.splitlines()
+    raw, i, n = [], 0, len(lines)
+
+    def block_body(stop):                               # lines indented past the owner's column
+        body = []
+        nonlocal i
+        while i < n and (not lines[i].strip() or indent(lines[i]) > stop):
+            body.append(lines[i])
+            i += 1
+        return body
+
+    while i < n:
+        match = key.match(lines[i])
+        if not match:
+            i += 1
+            continue
+        base, rest = len(match.group(1)), match.group(3).rstrip()
+        i += 1
+        if rest[:1] in ("|", ">"):                       # block scalar body
+            raw += _fold_block(rest[0], block_body(base))
+            continue
+        if rest[:1] == "[":                              # flow sequence (one or many lines)
+            buf = rest
+            while _bracket_open(buf) and i < n:
+                buf += "\n" + lines[i]
+                i += 1
+            raw += _flow_items(buf)
+            continue
+        if rest and rest[:1] != "#":                     # inline value
+            raw.append(rest)
+            continue
+        while i < n:                                     # list items (may share the key column)
+            stripped, ind = lines[i].strip(), indent(lines[i])
+            if not stripped:
+                i += 1
+                continue
+            is_dash = stripped == "-" or stripped.startswith("- ")
+            if not (ind > base or (ind == base and is_dash)):
+                break
+            i += 1
+            if not is_dash:
+                continue
+            value = stripped[1:].strip()
+            if value[:1] in ("|", ">"):                  # block-scalar list item
+                raw += _fold_block(value[0], block_body(ind))
+            elif value:
+                raw.append(value)
+    executed = []
+    for line in raw:
+        executed += _split_segments(line)
+    return executed
+
+
+def _token_match(ci, want):
+    """One CI token satisfies one target token: equal, or the same path basename
+    (so a bare `gates.py` target matches `.harness/tools/gates.py` in CI)."""
+    return ci == want or ci.endswith("/" + want)
+
+
+def _runs_sequence(tokens, target):
+    """True if target's tokens appear as a contiguous run in tokens, or wholly
+    inside one quoted token (so `bash -c 'go test ./...'` counts)."""
+    span = len(target)
+    for i in range(len(tokens) - span + 1):
+        if all(_token_match(tokens[i + j], target[j]) for j in range(span)):
+            return True
+    for tok in tokens:
+        if " " in tok or "\t" in tok:
+            try:
+                inner = shlex.split(tok)
+            except ValueError:
+                continue
+            if inner != [tok] and _runs_sequence(inner, target):
+                return True
+    return False
+
+
+def ci_runs_test(root, targets):
+    """True if a CI file really executes one of the target commands. Each target is
+    a token list (argv); a CI command segment is matched by contiguous token run, so
+    quoted arguments stay intact and a mere substring in a longer word never counts."""
+    files = []
+    workflows = root / ".github/workflows"
+    if workflows.is_dir():
+        files += [p for pat in ("*.yml", "*.yaml") for p in workflows.glob(pat) if p.is_file()]
+    for extra in (".gitlab-ci.yml", ".gitlab/proveit.yml"):
+        if (root / extra).is_file():
+            files.append(root / extra)
+    for path in files:
+        for segment in _ci_executed(path.read_bytes().decode("utf8", "ignore")):
+            try:
+                tokens = shlex.split(segment)
+            except ValueError:
+                continue                          # a quote spanning lines: skip this segment
+            if any(target and _runs_sequence(tokens, target) for target in targets):
+                return True
+    return False
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["setup", "init", "sync", "sync-agents", "feature"])
+    parser.add_argument("action", choices=["setup", "init", "sync", "sync-agents", "feature", "status"])
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--check", action="store_true", help="read only, exit 1 if writes needed")
     parser.add_argument("--platform", choices=("github", "gitlab", "both"))
@@ -656,6 +1034,21 @@ def main():
         parser.error("--title and --id require feature")
     try:
         root = args.root.resolve(strict=True)
+        if args.action == "status":
+            if not (root / ".harness/index.json").is_file():
+                raise ValueError("no .harness/index.json; run setup first")
+            blockers, waived = completion_report(root)
+            for note in waived:
+                print("waived:", note)
+            for note in blockers:
+                print("not complete:", note)
+            if not blockers:
+                if waived:
+                    print(f"complete with {len(waived)} waived check(s): "
+                          "every other mechanical readiness check passes")
+                else:
+                    print("complete: every mechanical readiness check passes")
+            return 2 if blockers else 0
         with project_lock(root):
             status = reconcile(root, args)
             if args.action != "setup" or args.check or status:

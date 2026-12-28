@@ -54,6 +54,24 @@ requested project and never install from the target project's own scripts.
    coverage, untested requirements and any unresolved integration.
    A clean generator exit alone does not complete setup.
 
+### Setup is complete only when
+
+A clean generator exit is not a finished harness. `setup` prints `agent
+follow-up:` lines and ends by saying setup is not complete. Run
+`python3 "$HARNESS" status --root .` and resolve or waive every item it reports
+(see "Confirm setup is actually complete" below) before claiming completion:
+real test/build/lint commands traced to files and run once, a CI job that runs
+`python3 -I .harness/tools/gates.py test`, and `00-project-overview` plus
+`project.name` rewritten for this project.
+
+A minimal CI test job is one workflow under `.github/workflows/` (or a job in
+`.gitlab-ci.yml`) that installs the toolchain and runs
+`python3 -I .harness/tools/gates.py test`. Use the setup action matching the
+stack: `actions/setup-java` (plus `android-actions/setup-android` for Android),
+`actions/setup-go`, `actions/setup-python`, `actions/setup-node`, and so on; on
+GitLab use an image that already has the toolchain. Keep on-target and device
+tests in a separate manual or hardware job.
+
 ## Prepare the project
 
 Set `HARNESS` to this skill's `scripts/harness.py`. Work from the project root
@@ -62,7 +80,11 @@ directory containing multiple unrelated repositories.
 
 - [ ] Read repository instructions, build files and CI. Check whether an
   existing `.harness/profile.json`, launcher or spec already covers the request.
-- [ ] Run `python3 "$HARNESS" init --root .` once. On subsequent tasks, run
+- [ ] Run `python3 "$HARNESS" init --root .` once. `$HARNESS` is this skill's
+  `scripts/harness.py`; after `init` it is mirrored into the project at
+  `.harness/tools/harness.py`, so `python3 -I .harness/tools/harness.py <cmd>`
+  is an equivalent way to run the same command (likewise `gates.py`). On
+  subsequent tasks, run
   `python3 "$HARNESS" sync --root . --check` before edits and before delivery.
   Exit 0 means current, 1 means pending writes, 2 means conflict or input error.
   For 1, run `sync` without `--check` in the authorized workspace and inspect
@@ -108,11 +130,153 @@ only lint or build commands, so verify each runner's purpose.
 
 For an empty project, leave the feature list empty until a real requirement
 exists. For mixed projects, match each affected module to its profile or
-`fallback_argv` in its `cwd`. Discovery covers Go, Python, Dart/Flutter,
-JavaScript/TypeScript and .NET. For other stacks use the native CI command.
+`fallback_argv` in its `cwd`. Built-in discovery only seeds a first guess for a
+few common manifests (Go, Python, Dart/Flutter, JavaScript/TypeScript, .NET).
+It is a hint, not the authority, and it is deliberately not a long per-stack
+list. A stack it does not name (Gradle/Android, Kotlin/JVM, C/C++ firmware via
+PlatformIO, ESP-IDF or CMake, Rust, Swift, or anything else) is **not**
+unsupported: you read the project yourself (next section) and write the real
+commands into the profile. Never guess a command you have not traced to a file.
 Treat missing sources, conflicting package managers, missing tools or services
 as preparation gaps. Do not substitute a passing example for missing product
 tests. Bind service tests to isolated resources within the granted scope.
+
+While `profile.discovery` is `"auto"` (the default), every `sync` re-seeds a
+guessed check and `test` gate from any recognized manifest, so a check you
+delete comes back. Once you have taken over the wiring by hand — especially for
+a stack discovery guessed wrong, or a project that honestly has no tests — set
+`"discovery": "manual"` (any non-`"auto"` value) so `sync` freezes `checks` and
+`gates` to exactly what you wrote and discovery stays a read-only hint. To leave
+the `test` gate unused, **remove** the `"test"` key from `gates` entirely; an
+empty list (`"test": []`) is rejected (`test: empty or unknown checks`) and
+aborts the sync.
+
+## Read the project and write its commands
+
+You are the one who understands the project; the scripts only scaffold and
+check. Whatever the stack, read the real evidence and derive the configuration
+from it, citing a file for every conclusion:
+
+- [ ] **Modules and commands.** Read the manifests, build scripts, task files,
+  CI jobs, README and directory layout. For each module determine its real test,
+  build and lint commands and the directory they run in. Use the project's own
+  wrapper or task runner (for example `./gradlew`, `make`, `pio`, `cargo`,
+  `npm run`) exactly as its docs do. Add each as a named check in
+  `.harness/profile.json` with `cwd`, `argv` and `timeout`, and put the unit
+  test check in the `test` gate. Record the source file for each in
+  `.harness/implementation.md`. If a task name is uncertain (product flavors,
+  custom conventions, a generated task graph), write what you found and that it
+  needs manual confirmation rather than inventing one.
+- [ ] **Device, secret and service needs.** Mark commands that need a device,
+  emulator, credential, database or network as such in `implementation.md` and
+  keep them out of the default blocking gate. A gate must be runnable in CI
+  without hardware or secrets.
+- [ ] **Project rules and skills.** The shipped rules and the lifecycle skills
+  are a small neutral frame. Keep what applies, drop what does not, and add the
+  project's own rules and skills (for example Android permissions and lifecycle,
+  firmware GPIO and flash safety, a data migration rule). Write them as
+  project-owned sources under `.agents/rules/` and `.agents/skills/`, or as a
+  bound equivalent in `.harness/bindings.json`, so they survive `sync` and the
+  next skill upgrade. Fill `project.name` and `project.components` and rewrite
+  `00-project-overview` with this project's real entry points and modules.
+  Do not create rules or skills just to reach a count.
+- [ ] **Confirm it is real.** Run the test, build and lint commands you wrote.
+  You cannot self-attest this: run the `test` gate through `gates.py` itself,
+  which records each real outcome to the gitignored `.harness/gate-runs.json`
+  ledger. The gate counts as proven only once the ledger holds **both** a real
+  pass **and** a deliberate failure of the *same* command (break the code or a
+  fixture, run the gate red, then restore it and run it green). The deliberate
+  failure must be a **test catching wrong behavior** — change a value in the
+  product code (preferred) or an expected value so a real test case fails. A
+  compile error, a missing tool, or a wrong command does not count: it proves
+  nothing about what the test detects. A command that
+  only ever exits zero cannot fail on purpose, so it can never be proven — which
+  is the point: it was never a real test. Changing the command or its directory
+  invalidates the record. Where a toolchain, device, database or secret is
+  missing, say so with the reason instead of claiming a result.
+
+The profile keys you edit here are plain JSON: each check is
+`"<name>": {"cwd": ".", "argv": ["./gradlew", ":app:testDebugUnitTest"], "timeout": 600}`
+under `checks`, and each gate is a gate name mapped to a list of check names,
+`"gates": {"test": ["<name>"]}`. Build and lint are ordinary named checks; gate
+them under their own gate name only if you want them enforced, and keep ones
+that need a device, secret or service out of every blocking gate. Every check
+you declare must then land in some gate or be excused: `status` lists each
+`checks` entry that is in no gate at all (`ungated_check`). Put each in the
+`test`, `build` or `lint` gate it belongs to — a project with twenty real host
+tests must gate those twenty, not leave them loose while only a harness
+self-test is gated (**a test of the harness itself is never the project's test
+gate**) — or, for one you deliberately keep out of every gate (a device test, a
+slow nightly suite), give it a reason in `profile.ungated`, a map of check name
+to reason: `"ungated": {"host-device": "needs a connected board; runs in the hardware job"}`. To reuse a
+project's own rule or skill instead of a generated default, map its role in
+`.harness/bindings.json`, keyed by the numbered rule role or the skill role,
+for example `{"rules": {"03-testing": "03-project-testing"}, "skills": {"review-code": "review-change"}}`.
+
+### A project that already has its own harness
+
+When the project already ships a working harness (its own `.harness/profile.json`
+of a different shape, its own `scripts/harness` or other launcher, its own
+rules and lifecycle skills), that existing setup is the authority — add only
+what is genuinely missing, never a parallel copy:
+
+- **Its launcher is not ours.** A project's `scripts/harness` may not accept
+  `lint`, `gate test` or `verify`; before any generated rule, skill or CI text
+  tells a reader to run a command, run that exact command yourself and confirm
+  it works (not `invalid choice`). Reference the project's real commands, and
+  wire its real checks into the gates (above) rather than gating only this
+  skill's own self-test.
+- **Keep their rules and skills canonical.** Bind each role to the existing file
+  through `.harness/bindings.json` instead of generating a default beside it.
+  Do not inject a second workflow into a skill that already documents its own,
+  and do not add a rule whose leading number collides with an existing one
+  (`01-architecture` next to `01-hal`). Renumber or bind.
+- **Do not guess the language.** The generated managed block states the
+  languages; set them from what the project actually is, not from whichever
+  manifest discovery happened to find first.
+
+## Confirm setup is actually complete
+
+`setup` only scaffolds; a clean generator exit is **not** a finished harness.
+Run `python3 "$HARNESS" status --root .` (also `python3 -I .harness/tools/harness.py status`)
+to list everything still missing at once. `status` reads the generated
+`.harness/index.json`, so after editing a rule, the overview or the profile run
+`sync` first — an edit to `00-project-overview` only clears `generic_overview`
+once `sync` has refreshed the index. It exits non-zero while any hold:
+
+- `no_tests`: no check is in the `test` gate and no reason is recorded.
+- `untested`: a declared gated check cannot run (missing directory, or `argv[0]`
+  resolves to neither a file in its `cwd` nor a program on `PATH`).
+- `no_test_run`: the `test` gate is runnable but the ledger
+  (`.harness/gate-runs.json`) does not yet hold both a real pass and a deliberate
+  failure of its current command. `status` only reads that ledger; it cannot see
+  whether a command exercises anything, so run the gate both red and green
+  through `gates.py`, or state why not. If the sandbox cannot run the real gate
+  at all (a pinned dependency it may not fetch, a device it does not have), keep
+  the gate as the genuine command that CI runs and waive `no_test_run` with that
+  reason — do not weaken the gate (for example baking in `--offline`) just to
+  make it exit here. Limits worth knowing: the ledger proves a
+  command *ran and could both pass and fail*, not that its assertions are
+  meaningful; it is local and gitignored, so a fresh checkout starts unproven;
+  and it keeps only the latest pass and fail per check.
+- `generic_overview`: `00-project-overview` is still the shipped frame rather
+  than this project.
+- `no_ci_test` (only once the `test` gate has a check): no CI file under `.github/workflows/` (or `.gitlab-ci.yml` /
+  `.gitlab/proveit.yml`) runs the `test` gate or the project's own test command,
+  and no reason is recorded. Either `gates.py test` or the raw command (for
+  example `go test ./...`) counts; a commented-out line does not.
+- `ungated_check: <name>`: a check declared in `checks` sits in no gate. Gate it
+  (test/build/lint) or give it a reason in `profile.ungated`. This is what stops
+  a project with an existing harness from looking complete while most of its real
+  checks run in no gate.
+
+For a genuine exception (an empty project, a project that has product code but
+no tests yet, or a toolchain you cannot install here), record the reason under
+`completion` in the profile, for example
+`"completion": {"no_test_run": "product code only; no test files yet, so the gate cannot be driven red"}` with keys
+`no_tests`, `untested`, `no_test_run`, `generic_overview` or `no_ci_test`. A
+waived item is reported as waived, not silently passed. Resolve or waive every
+item before you report setup complete.
 
 ## One feature per folder
 

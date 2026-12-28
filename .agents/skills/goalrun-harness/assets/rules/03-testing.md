@@ -8,7 +8,7 @@ Map each requirement to observable checks. Exercise valid input, invalid input, 
 - When behavior changes, run a focused assertion before implementation and the applicable suite afterward.
 - Stop if the runner discovers zero cases, a fixture fails during setup or the assertion misses the fault.
 - Record the requirement ID, command, case count and observed failure and recovery.
-- For example, test a quantity limit at the limit and one above it. Confirm rejection leaves stock unchanged.
+- For example, test an input at its allowed limit and one past it. Confirm the rejected case leaves state unchanged.
 
 For UI work bind evidence.ui.argv to the real headless producer and list the required PNG filenames in screens. The last argument is a fresh output directory. Exercise the feature and assert visible outcomes before capture. Use synthetic data. Keep user content and secrets out of images. Set baseline_dir to an approved project-relative directory for exact image comparison on a reproducible renderer. Never refresh approved images to hide a mismatch.
 

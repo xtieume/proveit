@@ -79,12 +79,15 @@ def catalog(root, changes, local, digest, old, mapping):
              "Fixes return to verification and review. Release requires separate authorization. "
              "Run maintenance whenever project inputs change.", "",
              f"Provider: {mapping['platform']}. See [profile](profile.json).", "", "## Modules", ""]
+    profile_path = local(root, ".harness/profile.json")
+    profile = json.loads(changes[profile_path] if profile_path in changes else profile_path.read_bytes())
     for module in mapping["modules"]:
         lines.append(f"- {module['language']} in `{module['cwd']}` via `{module['manifest']}`")
     if not mapping["modules"]:
-        lines.append("No module detected. Configure a runner before claiming verification.")
-    profile_path = local(root, ".harness/profile.json")
-    profile = json.loads(changes[profile_path] if profile_path in changes else profile_path.read_bytes())
+        if profile.get("checks") or profile.get("gates"):
+            lines.append("No module auto-detected; verification uses the configured checks below.")
+        else:
+            lines.append("No module detected. Configure a runner before claiming verification.")
     templates["skills"]["implement-feature"] = implementation(root, profile, mapping, local, changes)
     lines.extend(["", "## Check plan", "", "Preview a configured stage with "
                   "`python3 -I .harness/tools/gates.py STAGE --plan`. Run each applicable check "

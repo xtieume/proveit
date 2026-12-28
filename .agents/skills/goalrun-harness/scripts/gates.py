@@ -1,12 +1,92 @@
 """Execute trusted project checks in profile order, or print their IDs with --plan."""
 import argparse
+from contextlib import contextmanager
 from fnmatch import fnmatchcase
+import hashlib
 import json
 import os
 import signal
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import time
+
+LEDGER = ".harness/gate-runs.json"
+
+
+def check_def(profile, name):
+    """A gate name's definition, checks first then verification.runners, so a test
+    gate pointing at a runner is recorded and resolved like any other check."""
+    found = profile.get("checks", {}).get(name)
+    if not isinstance(found, dict):
+        found = profile.get("verification", {}).get("runners", {}).get(name)
+    return found if isinstance(found, dict) else None
+
+
+def gate_signature(check):
+    """Bind a recorded outcome to the exact command and directory it ran."""
+    return hashlib.sha256(json.dumps([check.get("cwd", "."), check.get("argv", [])],
+                                     sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+@contextmanager
+def _ledger_lock(path):
+    """Serialize ledger writers with an OS-level advisory lock on a file in the
+    system temp dir, so the lock never dirties the checkout. The kernel drops the
+    lock when the holder exits or is killed, so a crashed writer never wedges the
+    ledger and no expiry, steal or lock-file removal is needed."""
+    tag = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:16]
+    lock = Path(tempfile.gettempdir()) / f"goalrun-gate-{tag}.lock"
+    fd = os.open(str(lock), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            while True:
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:                 # LK_LOCK gives up after ~10s; keep waiting
+                    continue
+            try:
+                yield
+            finally:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def record_run(name, check, code):
+    """Append a real outcome to the local, gitignored run ledger. The whole
+    read-modify-write runs under an OS lock, and the temp file is per-process, so
+    concurrent gate runs never lose a record or collide on the temp name."""
+    path = Path(LEDGER)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _ledger_lock(path):
+        try:
+            ledger = json.loads(path.read_bytes()) if path.exists() else {}
+        except ValueError:
+            ledger = {}
+        if not isinstance(ledger, dict):
+            ledger = {}
+        entry = ledger.get(name)
+        signature = gate_signature(check)
+        # A changed command or directory invalidates the earlier record.
+        if not isinstance(entry, dict) or entry.get("sig") != signature:
+            entry = {"sig": signature}
+        entry["pass" if code == 0 else "fail"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        ledger[name] = entry
+        temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        temporary.write_bytes((json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode())
+        temporary.replace(path)
 
 
 def strings(value, label):
@@ -86,9 +166,7 @@ def configured_plan(profile, args):
     selected = affected(profile, args.changed)
     commands = []
     for name in ids:
-        check = profile.get("checks", {}).get(name)
-        if check is None:
-            check = profile.get("verification", {}).get("runners", {}).get(name)
+        check = check_def(profile, name)
         if not isinstance(check, dict):
             raise ValueError(f"unknown or invalid runner: {name}")
         cwd = project_path(check.get("cwd", "."))
@@ -150,6 +228,17 @@ def main():
         for name, argv, cwd, timeout in commands:
             print(f"running {name}", file=sys.stderr)
             code = run_check(argv, cwd, timeout)
+            # Record only when the command that just ran is the check's own definition,
+            # matched by argv and directory: a synthetic step (verify, ui-*, delivery
+            # sync) sharing a check's name must not have its outcome recorded for it.
+            definition = check_def(profile, name)
+            if not args.extra and isinstance(definition, dict) and list(definition.get("argv", [])) == list(argv):
+                try:
+                    same_cwd = project_path(definition.get("cwd", ".")) == cwd
+                except (OSError, ValueError):
+                    same_cwd = False
+                if same_cwd:
+                    record_run(name, definition, code)
             if code:
                 return code if code > 0 else 128 - code
         return 0
