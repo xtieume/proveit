@@ -266,7 +266,8 @@ once `sync` has refreshed the index. It exits non-zero while any hold:
 
 - `no_tests`: no check is in the `test` gate and no reason is recorded.
 - `untested`: a declared gated check cannot run (missing directory, or `argv[0]`
-  resolves to neither a file in its `cwd` nor a program on `PATH`).
+  resolves to neither a file in its `cwd` nor a program on `PATH`). Relative
+  `PATH` entries are evaluated from the check's `cwd`.
 - `no_test_run`: the `test` gate is runnable but the ledger
   (`.harness/gate-runs.json`) does not yet hold both a real pass and a deliberate
   failure of its current command. `status` only reads that ledger; it cannot see
@@ -279,12 +280,17 @@ once `sync` has refreshed the index. It exits non-zero while any hold:
   command *ran and could both pass and fail*, not that its assertions are
   meaningful; it is local and gitignored, so a fresh checkout starts unproven;
   and it keeps only the latest pass and fail per check.
+- `failed_gate`: the latest recorded run of a current gated check failed.
+  The report names the stage and check. Rerun the gate after restoring the
+  deliberate test fault or fixing the failure. Rerun if an older ledger
+  recorded a pass and failure in the same second and their order is unknown.
 - `generic_overview`: `00-project-overview` is still the shipped frame rather
   than this project.
 - `no_ci_test` (only once the `test` gate has a check): no CI file under `.github/workflows/` (or `.gitlab-ci.yml` /
   `.gitlab/proveit.yml`) runs the `test` gate or the project's own test command,
   and no reason is recorded. Either `gates.py test` or the raw command (for
-  example `go test ./...`) counts; a commented-out line does not.
+  example `go test ./...`) counts. Comments and gate previews with `--plan`
+  do not count.
 - `ungated_check: <name>`: a check declared in `checks` sits in no gate. Gate it
   (test/build/lint) or give it a reason in `profile.ungated`. This is what stops
   a project with an existing harness from looking complete while most of its real

@@ -160,6 +160,7 @@ class HarnessTest(unittest.TestCase):
         self.cli("sync")
         for command, blocked in (("./scripts/harness gate test", True),
                                  ("./.harness/proveit/harness gate lint", True),
+                                 ("./.harness/proveit/harness gate test --plan", True),
                                  ("./.harness/proveit/harness gate test", False)):
             self.put(".github/workflows/ci.yml", f"jobs:\n  t:\n    steps:\n      - run: {command}\n")
             blockers, _ = harness.completion_report(self.root)
@@ -820,6 +821,117 @@ class HarnessTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(Path(__file__).with_name("gates.py")), stage],
                               cwd=self.root, capture_output=True, text=True).returncode
 
+    def test_status_blocks_latest_gate_failure(self):
+        self.cli("init")
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        for stage in ("test", "lint"):
+            data["checks"][stage + "-check"] = {
+                "cwd": ".", "argv": [sys.executable, "-c",
+                                      f"from pathlib import Path; assert Path('{stage}.ok').exists()"],
+                "timeout": 60,
+            }
+            data["gates"][stage] = [stage + "-check"]
+        data["completion"] = {"generic_overview": "fixture", "no_ci_test": "fixture"}
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        self.assertEqual(self.run_gate("test"), 1)
+        self.put("test.ok")
+        self.assertEqual(self.run_gate("test"), 0)
+        self.put("lint.ok")
+        self.assertEqual(self.run_gate("lint"), 0)
+        self.cli("status")
+        (self.root / "lint.ok").unlink()
+        self.assertEqual(self.run_gate("lint"), 1)
+        report = self.cli("status", code=2)
+        self.assertIn("failed_gate: lint (lint-check)", report)
+        self.assertNotIn("failed_gate: test", report)
+        ledger_file = self.root / ".harness/gate-runs.json"
+        ledger = json.loads(ledger_file.read_bytes())
+        lint_run = ledger["lint-check"]
+        del lint_run["last_exit"]
+        lint_run["pass"] = lint_run["fail"]
+        ledger_file.write_text(json.dumps(ledger))
+        self.assertIn("failed_gate: lint (lint-check)", self.cli("status", code=2))
+        self.put("lint.ok")
+        self.assertEqual(self.run_gate("lint"), 0)
+        self.cli("status")
+        (self.root / "lint.ok").unlink()
+        self.assertEqual(self.run_gate("lint"), 1)
+        data["checks"]["lint-check"]["argv"] = [sys.executable, "-c", "pass"]
+        profile.write_text(json.dumps(data))
+        self.cli("status")  # A failed run of the old command is stale.
+
+    def test_timeout_blocks_status_without_proving_test_failure(self):
+        self.cli("init")
+        self.wire_test_gate([sys.executable, "-c",
+                             "from pathlib import Path; import time; "
+                             "time.sleep(10 if Path('slow').exists() else 0)"])
+        profile = self.root / ".harness/profile.json"
+        data = json.loads(profile.read_bytes())
+        data["checks"]["unit"]["timeout"] = 1
+        profile.write_text(json.dumps(data))
+        self.cli("sync")
+        self.assertEqual(self.run_gate("test"), 0)
+        self.put("slow")
+        self.assertEqual(self.run_gate("test"), 124)
+        report = self.cli("status", code=2)
+        self.assertIn("failed_gate: test (unit)", report)
+        self.assertIn("no_test_run", report)
+
+    def test_ci_gate_plan_is_not_a_test_run(self):
+        self.cli("init")
+        self.wire_test_gate(["project-test", "--plan"])
+        self.cli("sync")
+        for command, runs in (
+            ("python3 -I .harness/tools/gates.py test --plan", False),
+            ("./scripts/harness gate test --plan", False),
+            ("sh -c 'python3 -I .harness/tools/gates.py test --plan; echo previewed'", False),
+            ("sh -c 'python3 -I .harness/tools/gates.py test --plan; ./scripts/harness gate test'", True),
+            ("python3 -I .harness/tools/gates.py test --pl", False),
+            ("python3 -I .harness/tools/gates.py test # --plan", True),
+            ("./scripts/harness gate test --args --plan", True),
+            ("python3 -I .harness/tools/gates.py test --plan && ./scripts/harness gate test", True),
+            ("project-test --plan", True),
+        ):
+            with self.subTest(command=command):
+                self.put(".github/workflows/ci.yml", f"jobs:\n  t:\n    steps:\n      - run: {command}\n")
+                blockers, _ = harness.completion_report(self.root)
+                self.assertEqual(any(note.startswith("no_ci_test:") for note in blockers), not runs)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_resolvable_uses_check_cwd_for_relative_path(self):
+        name = "harness-path-probe"
+        check = {"cwd": "project", "argv": [name]}
+        local = self.put(f"project/bin/{name}", "#!/bin/sh\n")
+        local.chmod(0o755)
+        host = self.put(f"bin/{name}", "#!/bin/sh\n")
+        host.chmod(0o755)
+        previous = Path.cwd()
+        os.chdir(self.root)
+        try:
+            with patch.dict(os.environ, PATH="bin"):
+                with self.subTest("only the check has the executable"):
+                    host.unlink()
+                    self.assertTrue(harness.resolvable(self.root, check))
+                with self.subTest("only the caller has the executable"):
+                    (self.root / "project/bin").rename(self.root / "project/moved")
+                    host.write_text("#!/bin/sh\n")
+                    host.chmod(0o755)
+                    self.assertFalse(harness.resolvable(self.root, check))
+            with patch.dict(os.environ, PATH=str(host.parent)):
+                self.assertTrue(harness.resolvable(self.root, check))
+            with patch.dict(os.environ, PATH=""):
+                exe = self.put(f"project/{name}", "#!/bin/sh\n")
+                exe.chmod(0o755)
+                self.assertTrue(harness.resolvable(self.root, check))
+            with patch.dict(os.environ):
+                os.environ.pop("PATH", None)
+                self.assertEqual(harness.resolvable(self.root, {"argv": ["sh"]}),
+                                 shutil.which("sh") is not None)
+        finally:
+            os.chdir(previous)
+
     def test_status_passes_when_wired_or_waived(self):
         self.cli("init")
         # A command that passes or fails by a flag file, so the same command can
@@ -839,7 +951,10 @@ class HarnessTest(unittest.TestCase):
         # Record a deliberate failure of the same command: now it is proven.
         (self.root / "ran.ok").unlink()
         self.assertNotEqual(self.run_gate("test"), 0)
-        proven = self.cli("status")  # exit 0: ledger has both a pass and a fail
+        self.assertIn("failed_gate: test (unit)", self.cli("status", code=2))
+        self.put("ran.ok")
+        self.assertEqual(self.run_gate("test"), 0)
+        proven = self.cli("status")  # exit 0: ledger has both outcomes and the latest passed
         # A clean pass with no waiver says so plainly, not "with N waived".
         self.assertIn("complete: every mechanical readiness check passes", proven)
         self.assertNotIn("waived", proven)
@@ -937,6 +1052,8 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(self.run_gate("test"), 0)        # recorded pass
         (self.root / "ran.ok").unlink()
         self.assertNotEqual(self.run_gate("test"), 0)     # recorded deliberate failure
+        self.put("ran.ok")
+        self.assertEqual(self.run_gate("test"), 0)
         report = self.cli("status")                       # exit 0: runner recognised and proven
         self.assertIn("complete", report)
 

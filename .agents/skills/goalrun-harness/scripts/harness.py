@@ -843,7 +843,10 @@ def resolvable(root, check):
     if "/" in program or program in (".", ".."):
         target = cwd / program
         return target.is_file() and os.access(target, os.X_OK)
-    return shutil.which(program) is not None
+    search_path = os.environ.get("PATH")
+    if search_path is not None:
+        search_path = os.pathsep.join(str(cwd / entry) for entry in search_path.split(os.pathsep))
+    return shutil.which(program, path=search_path) is not None
 
 
 def gate_signature(check):
@@ -894,13 +897,26 @@ def completion_report(root):
         (waived.append(f"{key}: {waivers[key]} [{message}]") if key in waivers
          else blockers.append(f"{key}: {message}"))
 
-    def proven(name):
-        # A real pass and a deliberate failure of the exact current command.
+    def current_run(name):
         check = definition(name)
         entry = ledger.get(name)
-        return (isinstance(check, dict) and isinstance(entry, dict)
-                and entry.get("sig") == gate_signature(check)
-                and entry.get("pass") and entry.get("fail"))
+        if (isinstance(check, dict) and isinstance(entry, dict)
+                and entry.get("sig") == gate_signature(check)):
+            return entry
+        return {}
+
+    def proven(name):
+        # A real pass and a deliberate failure of the exact current command.
+        entry = current_run(name)
+        return entry.get("pass") and entry.get("fail")
+
+    def latest_failed(name):
+        entry = current_run(name)
+        if "last_exit" in entry:
+            return entry["last_exit"] != 0
+        # A same-second tie in an older ledger does not prove recovery.
+        failed, passed = entry.get("fail"), entry.get("pass")
+        return isinstance(failed, str) and (not isinstance(passed, str) or failed >= passed)
 
     item("no_tests", not test_checks,
          "no check in the test gate; wire a test command traced to the project or record a reason")
@@ -941,21 +957,27 @@ def completion_report(root):
          "the test gate is not proven by real runs: " + ", ".join(unproven)
          + "; run it with gates.py for a real pass and for a deliberate failure of the same command, "
            "or record a reason")
+    for stage, names in sorted(gates.items()):
+        if stage not in rejected_stages and isinstance(names, list):
+            failed = [name for name in names if latest_failed(name)]
+            if failed:
+                blockers.append(f"failed_gate: {stage} ({', '.join(failed)})")
     overview = index.get("workflow", {}).get("rules", {}).get("00-project-overview")
     overview_path = index.get("rules", {}).get(overview, {}).get("path") if overview else None
     item("generic_overview", bool(overview_path) and overview_path in index.get("scaffolds", {}),
          "00-project-overview is still the shipped frame; rewrite it for this project")
     if test_checks:
-        targets = [["gates.py", "test"]]
+        gate_targets = [["gates.py", "test"]]
         # Only a launcher Proveit installed: a project can have its own scripts/harness.
-        targets += [[name, "gate", "test"] for name in index.get("managed", {})
-                    if name in ("scripts/harness", ".harness/harness", ".harness/proveit/harness")]
+        gate_targets += [[name, "gate", "test"] for name in index.get("managed", {})
+                         if name in ("scripts/harness", ".harness/harness", ".harness/proveit/harness")]
+        targets = []
         for name in test_checks:
             check = definition(name)
             if isinstance(check, dict) and check.get("argv"):
                 targets.append(list(check["argv"]))
-        item("no_ci_test", not ci_runs_test(root, targets),
-             "no CI file runs the test gate or the project's test command (comments do not count)")
+        item("no_ci_test", not ci_runs_test(root, targets, gate_targets),
+             "no CI file runs the test gate or the project's test command (comments and previews do not count)")
     # Every declared check must land in a gate or carry an explicit reason, so a
     # project cannot look complete while real checks (its own tests, a harness
     # self-test counted as if it were the project's) sit in no gate at all.
@@ -1165,25 +1187,34 @@ def _token_match(ci, want):
     return ci == want or ci.endswith("/" + want)
 
 
-def _runs_sequence(tokens, target):
+def _runs_sequence(tokens, target, *, gate=False):
     """True if target's tokens appear as a contiguous run in tokens, or wholly
     inside one quoted token (so `bash -c 'go test ./...'` counts)."""
     span = len(target)
     for i in range(len(tokens) - span + 1):
         if all(_token_match(tokens[i + j], target[j]) for j in range(span)):
-            return True
+            if not gate:
+                return True
+            # argparse accepts unambiguous prefixes, and --args consumes the rest.
+            args = ("--a", "--ar", "--arg", "--args")
+            preview = ("--p", "--pl", "--pla", "--plan")
+            option = next((arg for arg in tokens[i + span:] if arg in args + preview), None)
+            if option not in preview:
+                return True
     for tok in tokens:
-        if " " in tok or "\t" in tok:
+        if " " not in tok and "\t" not in tok:
+            continue
+        for segment in _split_segments(tok) if gate else [tok]:
             try:
-                inner = shlex.split(tok)
+                inner = shlex.split(segment)
             except ValueError:
                 continue
-            if inner != [tok] and _runs_sequence(inner, target):
+            if inner != [tok] and _runs_sequence(inner, target, gate=gate):
                 return True
     return False
 
 
-def ci_runs_test(root, targets):
+def ci_runs_test(root, targets, gate_targets=()):
     """True if a CI file really executes one of the target commands. Each target is
     a token list (argv); a CI command segment is matched by contiguous token run, so
     quoted arguments stay intact and a mere substring in a longer word never counts."""
@@ -1200,7 +1231,8 @@ def ci_runs_test(root, targets):
                 tokens = shlex.split(segment)
             except ValueError:
                 continue                          # a quote spanning lines: skip this segment
-            if any(target and _runs_sequence(tokens, target) for target in targets):
+            if (any(_runs_sequence(tokens, target, gate=True) for target in gate_targets)
+                    or any(target and _runs_sequence(tokens, target) for target in targets)):
                 return True
     return False
 
