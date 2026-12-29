@@ -1323,6 +1323,137 @@ class HarnessTest(unittest.TestCase):
         self.assertLessEqual(injected, shipped,
                              f"template .gitignore misses setup patterns: {injected - shipped}")
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_local_only_mode_uses_pre_push_hook_without_ci(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup", "--platform", "local")
+        self.assertFalse((self.root / ".github").exists())
+        self.assertFalse((self.root / ".gitlab").exists())
+        self.assertFalse((self.root / ".gitlab-ci.yml").exists())
+        self.assertTrue((self.root / ".githooks/pre-push").is_file())
+        self.assertTrue((self.root / ".git/hooks/pre-push").is_file())
+        self.assertTrue(os.access(self.root / ".git/hooks/pre-push", os.X_OK))
+        index = json.loads(self.profile.read_bytes())
+        self.assertEqual(index["platform"], "local")
+        self.cli("sync", "--check")
+
+        # Wire a real test check and rewrite overview, without wiring gates.pre-push yet.
+        self.put(".agents/rules/00-project-overview.md",
+                 "---\ndescription: Overview\n---\n\n# Local project\n")
+        flag = self.root / "fail.flag"
+        profile_path = self.root / ".harness/profile.json"
+        profile = json.loads(profile_path.read_bytes())
+        self.assertEqual(profile["ci"]["platform"], "local")
+        profile["checks"]["unit"] = {
+            "argv": [sys.executable, "-c",
+                     f"import pathlib, sys; sys.exit(1 if pathlib.Path({str(flag)!r}).exists() else 0)"],
+            "cwd": ".", "timeout": 30,
+        }
+        profile["gates"]["test"] = ["unit"]
+        profile_path.write_text(json.dumps(profile, indent=2) + "\n")
+        self.cli("sync")
+        # Prove both fail and pass via gates.py.
+        flag.write_text("1")
+        subprocess.run([sys.executable, "-I", ".harness/tools/gates.py", "test"],
+                       cwd=self.root, check=False)
+        flag.unlink()
+        subprocess.run([sys.executable, "-I", ".harness/tools/gates.py", "test"],
+                       cwd=self.root, check=True)
+
+        # Without gates.pre-push covering test checks, status blocks on no_hook_test, not no_ci_test.
+        report = self.cli("status", code=2)
+        self.assertNotIn("no_ci_test", report)
+        self.assertIn("no_hook_test", report)
+
+        # Wiring test checks into gates.pre-push satisfies hook evidence with active push.py hook.
+        profile["gates"]["pre-push"] = ["unit"]
+        profile_path.write_text(json.dumps(profile, indent=2) + "\n")
+        self.cli("sync")
+        report = self.cli("status", code=0)
+        self.assertNotIn("no_ci_test", report)
+        self.assertNotIn("no_hook_test", report)
+        self.assertNotIn("waived:", report)
+
+        # Removing execute bit on active pre-push hook blocks status again.
+        hook = self.root / ".git/hooks/pre-push"
+        hook.chmod(0o644)
+        self.assertIn("no_hook_test", self.cli("status", code=2))
+        hook.chmod(0o755)
+        self.cli("status", code=0)
+
+        # Adding a second test check not in gates.pre-push blocks status.
+        profile["checks"]["extra"] = {"argv": [sys.executable, "-c", "pass"], "cwd": ".", "timeout": 30}
+        profile["gates"]["test"] = ["unit", "extra"]
+        profile["completion"] = {"no_test_run": "fixture"}
+        profile_path.write_text(json.dumps(profile, indent=2) + "\n")
+        self.cli("sync")
+        self.assertIn("no_hook_test", self.cli("status", code=2))
+
+        # Local-only repo can later opt into GitHub CI without losing local work.
+        self.cli("setup", "--platform", "github")
+        self.assertTrue((self.root / ".github/workflows/harness.yml").is_file())
+        self.assertEqual(json.loads(self.profile.read_bytes())["platform"], "github")
+        self.assertEqual(json.loads(profile_path.read_bytes())["ci"]["platform"], "github")
+        report = self.cli("status", code=2)
+        self.assertIn("no_ci_test", report)
+        self.assertNotIn("no_hook_test", report)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_hook_runs_test_respects_custom_hooks_path_and_ignores_comments(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "config", "core.hooksPath", ".custom-hooks"],
+                       cwd=self.root, check=True)
+        hook = self.put(".custom-hooks/pre-push", "#!/bin/sh\n# pytest -q\necho pytest -q\n./scripts/harness gate test --plan\n")
+        hook.chmod(0o755)
+        targets = [["pytest", "-q"]]
+        gate_targets = [["gates.py", "test"], ["scripts/harness", "gate", "test"]]
+        self.assertFalse(harness.hook_runs_test(self.root, targets, gate_targets))
+
+        hook.write_text("#!/bin/sh\nset -eu\n./scripts/harness gate test\n")
+        self.assertTrue(harness.hook_runs_test(self.root, targets, gate_targets))
+
+        hook.write_text("#!/bin/sh\nset -eu\npytest -q\n")
+        self.assertTrue(harness.hook_runs_test(self.root, targets, gate_targets))
+
+        hook.write_text("#!/bin/sh\nset -eu\nexec python3 -I .harness/tools/push.py --delivery -- \"$1\"\n")
+        self.assertFalse(harness.hook_runs_test(self.root, targets, gate_targets, push_covers=False))
+        self.assertTrue(harness.hook_runs_test(self.root, targets, gate_targets, push_covers=True))
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_setup_upgrades_stock_hooks_by_hash_and_preserves_custom_hook(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup", "--platform", "local")
+        target = self.root / ".git/hooks/pre-push"
+        current = (self.root / ".githooks/pre-push").read_bytes()
+
+        # Historical stock hooks (e.g. v1 sync-only and v3 push.py "$1") auto-upgrade.
+        for old_stock in (
+            b'#!/bin/sh\nset -eu\ncd "$(git rev-parse --show-toplevel)"\n'
+            b'exec python3 -I .harness/tools/harness.py sync --check --root .\n',
+            b'#!/bin/sh\nset -eu\ncd "$(git rev-parse --show-toplevel)"\n'
+            b'exec python3 -I .harness/tools/push.py "$1"\n',
+        ):
+            target.write_bytes(old_stock)
+            target.chmod(0o755)
+            output = self.cli("setup")
+            self.assertNotIn("review active pre-push hook", output)
+            self.assertEqual(target.read_bytes(), current)
+
+        # Previous managed hook hash (future stock hook upgrade) also auto-upgrades.
+        simulated_prev = b"#!/bin/sh\nset -eu\n# simulated previous stock hook\n"
+        target.write_bytes(simulated_prev)
+        target.chmod(0o755)
+        harness.setup_summary(self.root, previous_hook=harness.digest(simulated_prev))
+        self.assertEqual(target.read_bytes(), current)
+
+        # Custom user hook is never overwritten.
+        custom = b"#!/bin/sh\nset -eu\necho custom hook\n"
+        target.write_bytes(custom)
+        target.chmod(0o755)
+        output = self.cli("setup")
+        self.assertIn("review active pre-push hook", output)
+        self.assertEqual(target.read_bytes(), custom)
+
 
 if __name__ == "__main__":
     unittest.main()

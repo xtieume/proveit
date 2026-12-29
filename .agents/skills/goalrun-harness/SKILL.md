@@ -107,7 +107,10 @@ directory containing multiple unrelated repositories.
 Initialization copies the packaged Proveit issue and review templates, lint job,
 offline helpers and optional pre-push hook. Detect the provider from Git remotes
 or project files. Default to GitHub for an empty directory. Set
-`--platform gitlab` for private domains or `--platform both` for mirrors.
+`--platform gitlab` for private domains, `--platform both` for mirrors, or
+`--platform local` for local-only repositories that use the `pre-push` hook
+without GitHub/GitLab CI workflows (a local-only repo can opt into CI later with
+`--platform github`, `--platform gitlab`, or `--platform both`).
 Preserve existing commands and policies. A simple GitLab include list is extended automatically. Otherwise merge
 `- local: "/.gitlab/proveit.yml"` into its top-level include list. Check stage
 compatibility and the merged pipeline before delivery. The local check only
@@ -286,11 +289,16 @@ once `sync` has refreshed the index. It exits non-zero while any hold:
   recorded a pass and failure in the same second and their order is unknown.
 - `generic_overview`: `00-project-overview` is still the shipped frame rather
   than this project.
-- `no_ci_test` (only once the `test` gate has a check): no CI file under `.github/workflows/` (or `.gitlab-ci.yml` /
+- `no_ci_test` (when `platform` is `github`, `gitlab`, or `both`, and the `test` gate has a check): no CI file under `.github/workflows/` (or `.gitlab-ci.yml` /
   `.gitlab/proveit.yml`) runs the `test` gate or the project's own test command,
   and no reason is recorded. Either `gates.py test` or the raw command (for
   example `go test ./...`) counts. Comments and gate previews with `--plan`
   do not count.
+- `no_hook_test` (when `platform` is `local` and the `test` gate has a check):
+  no active, executable `pre-push` hook runs the `test` gate, the project's own
+  test command, or `.harness/tools/push.py` with every `test` check wired into
+  `gates.pre-push`, and no reason is recorded. Comments and gate previews with
+  `--plan` do not count.
 - `ungated_check: <name>`: a check declared in `checks` sits in no gate. Gate it
   (test/build/lint) or give it a reason in `profile.ungated`. This is what stops
   a project with an existing harness from looking complete while most of its real
@@ -300,7 +308,7 @@ For a genuine exception (an empty project, a project that has product code but
 no tests yet, or a toolchain you cannot install here), record the reason under
 `completion` in the profile, for example
 `"completion": {"no_test_run": "product code only; no test files yet, so the gate cannot be driven red"}` with keys
-`no_tests`, `untested`, `no_test_run`, `generic_overview` or `no_ci_test`. A
+`no_tests`, `untested`, `no_test_run`, `generic_overview`, `no_ci_test` or `no_hook_test`. A
 waived item is reported as waived, not silently passed. Resolve or waive every
 item before you report setup complete.
 
