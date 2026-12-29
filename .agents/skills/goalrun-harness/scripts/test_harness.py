@@ -1419,6 +1419,41 @@ class HarnessTest(unittest.TestCase):
         self.assertFalse(harness.hook_runs_test(self.root, targets, gate_targets, push_covers=False))
         self.assertTrue(harness.hook_runs_test(self.root, targets, gate_targets, push_covers=True))
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX executable bits")
+    def test_setup_upgrades_stock_hooks_by_hash_and_preserves_custom_hook(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup", "--platform", "local")
+        target = self.root / ".git/hooks/pre-push"
+        current = (self.root / ".githooks/pre-push").read_bytes()
+
+        # Historical stock hooks (e.g. v1 sync-only and v3 push.py "$1") auto-upgrade.
+        for old_stock in (
+            b'#!/bin/sh\nset -eu\ncd "$(git rev-parse --show-toplevel)"\n'
+            b'exec python3 -I .harness/tools/harness.py sync --check --root .\n',
+            b'#!/bin/sh\nset -eu\ncd "$(git rev-parse --show-toplevel)"\n'
+            b'exec python3 -I .harness/tools/push.py "$1"\n',
+        ):
+            target.write_bytes(old_stock)
+            target.chmod(0o755)
+            output = self.cli("setup")
+            self.assertNotIn("review active pre-push hook", output)
+            self.assertEqual(target.read_bytes(), current)
+
+        # Previous managed hook hash (future stock hook upgrade) also auto-upgrades.
+        simulated_prev = b"#!/bin/sh\nset -eu\n# simulated previous stock hook\n"
+        target.write_bytes(simulated_prev)
+        target.chmod(0o755)
+        harness.setup_summary(self.root, previous_hook=harness.digest(simulated_prev))
+        self.assertEqual(target.read_bytes(), current)
+
+        # Custom user hook is never overwritten.
+        custom = b"#!/bin/sh\nset -eu\necho custom hook\n"
+        target.write_bytes(custom)
+        target.chmod(0o755)
+        output = self.cli("setup")
+        self.assertIn("review active pre-push hook", output)
+        self.assertEqual(target.read_bytes(), custom)
+
 
 if __name__ == "__main__":
     unittest.main()

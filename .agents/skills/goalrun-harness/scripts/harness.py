@@ -767,11 +767,18 @@ def project_lock(root):
             os.close(fd)
 
 
-# Only an exact match can replace the previous stock hook.
-LEGACY_PUSH_HOOK = b'#!/bin/sh\nset -eu\ncd "$(git rev-parse --show-toplevel)"\npython3 -I .harness/tools/harness.py sync --check --root .\nexec python3 -I .harness/tools/push.py "$1"\n'
+# Known SHA-256 digests (LF-normalized) of stock pre-push hooks shipped by Proveit.
+# Only an exact stock digest (or the prior managed hook digest) may be auto-upgraded;
+# custom project hooks are always preserved.
+STOCK_PUSH_HOOK_HASHES = frozenset({
+    "6fdeed1ce199db7d9995a0478015e42d58c31d2db8245ec5307c532d11693cae",  # sync --check
+    "ff5030a904555f98dcc5205331103b7c709952cd92f34eb2bf922ace4c5b858f",  # sync --check + push.py "$1"
+    "c16c350c1934679bcab32dc11cb91065f78b23600794e34a00d206a0284ab8ba",  # push.py "$1"
+    "41a1dbbc0dbe047e3f5c67855927a678f97d34be98c6323b05c88633243748cb",  # push.py --delivery -- "$1" (2.4.2)
+})
 
 
-def setup_summary(root):
+def setup_summary(root, *, previous_hook=None):
     """Install only our own pre-push hook, never activate unrelated hooks."""
     folder = profile_path_for(root).parent
     index = json.loads((folder / "index.json").read_bytes())
@@ -796,10 +803,13 @@ def setup_summary(root):
                             stdout=subprocess.DEVNULL).returncode != 1:
             pending.append("integrate configured hooks directory")
         elif target.exists():
+            known_hooks = set(STOCK_PUSH_HOOK_HASHES) | {digest(source.read_bytes())}
+            if previous_hook:
+                known_hooks.add(previous_hook)
             if (".githooks/pre-push" in index["managed"] and target.is_file()
                     and os.access(target, os.X_OK) and target.stat().st_nlink == 1
                     and target.read_bytes() != source.read_bytes()
-                    and target.read_bytes().replace(b"\r\n", b"\n") in (source.read_bytes(), LEGACY_PUSH_HOOK)):
+                    and digest(target.read_bytes()) in known_hooks):
                 publish(target, source.read_bytes())
             if not target.is_file() or target.read_bytes() != source.read_bytes() or not os.access(target, os.X_OK):
                 pending.append("review active pre-push hook")
@@ -1324,13 +1334,17 @@ def main():
                     print("complete: every mechanical readiness check passes")
             return 2 if blockers else 0
         with project_lock(root):
+            previous_hook = None
+            if args.action == "setup" and not args.check:
+                old_index = read_index(profile_path_for(root).with_name("index.json"))
+                previous_hook = old_index.get("managed", {}).get(".githooks/pre-push")
             status = reconcile(root, args)
             if args.action != "setup" or args.check or status:
                 return status
             args.check = True
             if reconcile(root, args):
                 raise ValueError("setup did not converge; review pending changes")
-            return setup_summary(root)
+            return setup_summary(root, previous_hook=previous_hook)
     except (OSError, ValueError, TypeError, AttributeError, subprocess.CalledProcessError) as exc:
         print(f"harness: {exc}", file=sys.stderr)
         return 2
