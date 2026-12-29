@@ -67,6 +67,17 @@ def evaluate(root, suites, booking):
                 and b'"define-feature"' in (folder / 'lifecycle.py').read_bytes()):
             source = source.replace(b'"create-feature"', b'"define-feature"').replace(
                 b'"create-feature/SKILL.md"', b'"define-feature/SKILL.md"')
+        if skill == 'goalrun-harness' and label == 'base':
+            # Keep probing the historical pass/fail proof. Restore the fixture
+            # before asking for completion, as the documented workflow requires.
+            for old_assertion in (
+                b'        proven = self.cli("status")  # exit 0: ledger has both a pass and a fail',
+                b'        report = self.cli("status")                       # exit 0: runner recognised and proven',
+            ):
+                source = source.replace(old_assertion,
+                                        b'        self.put("ran.ok")\n'
+                                        b'        self.assertEqual(self.run_gate("test"), 0)\n'
+                                        + old_assertion)
         test.write_bytes(source)
         for cls in ast.parse(source).body:
             if not isinstance(cls, ast.ClassDef):

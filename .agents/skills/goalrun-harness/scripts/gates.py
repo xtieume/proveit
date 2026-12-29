@@ -137,7 +137,7 @@ def _ledger_lock(path):
         os.close(fd)
 
 
-def record_run(name, check, code):
+def record_run(name, check, code, *, timed_out=False):
     """Append a real outcome to the local, gitignored run ledger. The whole
     read-modify-write runs under an OS lock, and the temp file is per-process, so
     concurrent gate runs never lose a record or collide on the temp name."""
@@ -155,7 +155,9 @@ def record_run(name, check, code):
         # A changed command or directory invalidates the earlier record.
         if not isinstance(entry, dict) or entry.get("sig") != signature:
             entry = {"sig": signature}
-        entry["pass" if code == 0 else "fail"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        if not timed_out:
+            entry["pass" if code == 0 else "fail"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        entry["last_exit"] = code
         ledger[name] = entry
         temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         temporary.write_bytes((json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode())
@@ -300,7 +302,13 @@ def main():
             return 0
         for name, argv, cwd, timeout in commands:
             print(f"running {name}", file=sys.stderr)
-            code = run_check(argv, cwd, timeout)
+            timed_out = False
+            try:
+                code = run_check(argv, cwd, timeout)
+            except subprocess.TimeoutExpired:
+                print(f"{name} exceeded {timeout}s", file=sys.stderr)
+                code = 124
+                timed_out = True
             # Record only when the command that just ran is the check's own definition,
             # matched by argv and directory: a synthetic step (verify, ui-*, delivery
             # sync) sharing a check's name must not have its outcome recorded for it.
@@ -311,13 +319,10 @@ def main():
                 except (OSError, ValueError):
                     same_cwd = False
                 if same_cwd:
-                    record_run(name, definition, code)
+                    record_run(name, definition, code, timed_out=timed_out)
             if code:
                 return code if code > 0 else 128 - code
         return 0
-    except subprocess.TimeoutExpired:
-        print(f"{name} exceeded {timeout}s", file=sys.stderr)
-        return 124
     except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError) as exc:
         print(f"cannot run {args.stage}: {exc}", file=sys.stderr)
         return 2
