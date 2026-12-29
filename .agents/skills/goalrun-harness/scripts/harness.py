@@ -456,7 +456,7 @@ def install(root, args, old, changes):
     launcher = launcher_name(root)
     if launcher != "scripts/harness" and (root / "scripts/harness").is_dir():
         managed.pop("scripts/harness", None)
-    if old.get("platform") and platform not in (old["platform"], "both"):
+    if old.get("platform") and old["platform"] != "local" and platform not in (old["platform"], "both"):
         raise ValueError("use --platform both to add a second provider without deleting existing automation")
     source = Path(__file__).resolve()
     assets = source.parents[1] / "assets"
@@ -976,8 +976,20 @@ def completion_report(root):
             check = definition(name)
             if isinstance(check, dict) and check.get("argv"):
                 targets.append(list(check["argv"]))
-        item("no_ci_test", not ci_runs_test(root, targets, gate_targets),
-             "no CI file runs the test gate or the project's test command (comments and previews do not count)")
+        local_only = (index.get("platform") == "local"
+                      or profile.get("ci", {}).get("platform") == "local")
+        if local_only:
+            pre_push = gates.get("pre-push")
+            push_covers = ("pre-push" not in rejected_stages
+                           and isinstance(pre_push, list)
+                           and set(test_checks).issubset(pre_push))
+            item("no_hook_test",
+                 not hook_runs_test(root, targets, gate_targets, push_covers=push_covers),
+                 "no active pre-push hook runs the test gate or the project's test command "
+                 "(enable the pre-push hook and wire the test checks into gates.pre-push or the hook)")
+        else:
+            item("no_ci_test", not ci_runs_test(root, targets, gate_targets),
+                 "no CI file runs the test gate or the project's test command (comments and previews do not count)")
     # Every declared check must land in a gate or carry an explicit reason, so a
     # project cannot look complete while real checks (its own tests, a harness
     # self-test counted as if it were the project's) sit in no gate at all.
@@ -1237,12 +1249,57 @@ def ci_runs_test(root, targets, gate_targets=()):
     return False
 
 
+def _shell_executed(text):
+    """Command segments a shell script actually executes, ignoring comments and echoes."""
+    executed = []
+    for line in _fold_block("|", text.splitlines()):
+        if not line.lstrip().startswith("#"):
+            executed += _split_segments(line)
+    return executed
+
+
+def _active_pre_push_hook(root):
+    """Path to the active Git pre-push hook, or .githooks/pre-push outside Git."""
+    if (root / ".git").exists():
+        configured = subprocess.run(
+            ["git", "-C", str(root), "config", "--get", "core.hooksPath"],
+            capture_output=True, text=True)
+        if configured.returncode == 0 and configured.stdout.strip():
+            hooks = Path(configured.stdout.strip())
+            if not hooks.is_absolute():
+                hooks = root / hooks
+        else:
+            hooks = Path(subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+                text=True).strip())
+        return hooks / "pre-push"
+    return root / ".githooks/pre-push"
+
+
+def hook_runs_test(root, targets, gate_targets=(), *, push_covers=False):
+    """True if the active pre-push hook is executable and runs the test gate, a target
+    test command, or Proveit's push.py when gates.pre-push covers every test check."""
+    hook = _active_pre_push_hook(root)
+    if not hook.is_file() or (os.name != "nt" and not os.access(hook, os.X_OK)):
+        return False
+    for segment in _shell_executed(hook.read_bytes().decode("utf8", "ignore")):
+        try:
+            tokens = shlex.split(segment)
+        except ValueError:
+            continue
+        if ((push_covers and _runs_sequence(tokens, ["push.py"]))
+                or any(_runs_sequence(tokens, target, gate=True) for target in gate_targets)
+                or any(target and _runs_sequence(tokens, target) for target in targets)):
+            return True
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["setup", "init", "sync", "sync-agents", "feature", "status"])
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--check", action="store_true", help="read only, exit 1 if writes needed")
-    parser.add_argument("--platform", choices=("github", "gitlab", "both"))
+    parser.add_argument("--platform", choices=("github", "gitlab", "both", "local"))
     parser.add_argument("--title")
     parser.add_argument("--id")
     args = parser.parse_args()
