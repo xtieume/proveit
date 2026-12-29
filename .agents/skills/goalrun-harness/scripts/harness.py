@@ -450,19 +450,44 @@ def reconcile_coexist(root, args, profile_path):
     return write_changes(root, args, changes, mapping)
 
 
+PROVIDER_FILES = (
+    ".github/ISSUE_TEMPLATE/feature.yml",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    ".github/workflows/description.yml",
+    ".github/workflows/harness.yml",
+    ".gitlab/issue_templates/Feature.md",
+    ".gitlab/merge_request_templates/Default.md",
+    ".gitlab-ci.yml",
+    ".gitlab/proveit.yml",
+)
+
+
 def install(root, args, old, changes):
     platform = args.platform or old.get("platform") or detect(root)
     managed = dict(old.get("managed", {}))
     launcher = launcher_name(root)
     if launcher != "scripts/harness" and (root / "scripts/harness").is_dir():
         managed.pop("scripts/harness", None)
-    if old.get("platform") and old["platform"] != "local" and platform not in (old["platform"], "both"):
+    if (old.get("platform") and old["platform"] != "local"
+            and platform not in (old["platform"], "both", "local")):
         raise ValueError("use --platform both to add a second provider without deleting existing automation")
     source = Path(__file__).resolve()
     assets = source.parents[1] / "assets"
     bundled = source == root / ".harness/tools/harness.py"
-    if bundled and (not managed or platform != old.get("platform")):
+    if bundled and (not managed or (platform != old.get("platform") and platform != "local")):
         raise ValueError("run init from the installed skill to install platform assets")
+    if platform == "local":
+        prune_ci = getattr(args, "prune_ci", False)
+        for name in PROVIDER_FILES:
+            if name not in managed:
+                continue
+            if prune_ci:
+                path = local(root, name)
+                if path.is_file():
+                    if digest(path.read_bytes()) != managed[name]:
+                        raise ValueError("preserve manual changes to " + name)
+                    changes[path] = None
+            del managed[name]
     adapter = local(root, ".harness/verify.sh")
     if not adapter.is_file():
         if bundled or (root / ".harness/index.json").exists():
@@ -1310,11 +1335,15 @@ def main():
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--check", action="store_true", help="read only, exit 1 if writes needed")
     parser.add_argument("--platform", choices=("github", "gitlab", "both", "local"))
+    parser.add_argument("--prune-ci", action="store_true",
+                        help="with --platform local, remove unmodified managed CI/provider files")
     parser.add_argument("--title")
     parser.add_argument("--id")
     args = parser.parse_args()
     if args.action != "feature" and (args.title or args.id):
         parser.error("--title and --id require feature")
+    if args.prune_ci and args.platform != "local":
+        parser.error("--prune-ci requires --platform local")
     try:
         root = args.root.resolve(strict=True)
         if args.action == "status":

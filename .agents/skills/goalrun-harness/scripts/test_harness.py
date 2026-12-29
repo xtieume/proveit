@@ -1454,6 +1454,50 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("review active pre-push hook", output)
         self.assertEqual(target.read_bytes(), custom)
 
+    def test_migrate_github_to_local_in_place_keeps_workflows_by_default(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup", "--platform", "github")
+        wf = self.root / ".github/workflows/harness.yml"
+        self.assertTrue(wf.is_file())
+        self.assertIn(".github/workflows/harness.yml", json.loads(self.profile.read_bytes())["managed"])
+        # Switching between CI providers directly still requires --platform both.
+        self.assertIn("--platform both", self.cli("setup", "--platform", "gitlab", code=2))
+
+        # Switching to --platform local detaches CI files while keeping them on disk.
+        self.cli("setup", "--platform", "local")
+        index = json.loads(self.profile.read_bytes())
+        profile = json.loads((self.root / ".harness/profile.json").read_bytes())
+        self.assertEqual(index["platform"], "local")
+        self.assertEqual(profile["ci"]["platform"], "local")
+        self.assertTrue(wf.is_file())
+        self.assertNotIn(".github/workflows/harness.yml", index["managed"])
+        self.cli("sync", "--check")
+
+        # Removing the detached workflow afterwards does not break sync.
+        wf.unlink()
+        self.cli("sync", "--check")
+
+    def test_migrate_github_to_local_with_prune_ci_removes_only_unmodified(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.cli("setup", "--platform", "github")
+        self.assertIn("--prune-ci requires --platform local", self.cli("setup", "--prune-ci", code=2))
+
+        wf = self.root / ".github/workflows/harness.yml"
+        original = wf.read_bytes()
+        wf.write_bytes(original + b"\n# custom edit\n")
+        self.assertIn("preserve manual changes to .github/workflows/harness.yml",
+                      self.cli("setup", "--platform", "local", "--prune-ci", code=2))
+        self.assertTrue(wf.is_file())
+
+        # Restoring stock content allows --prune-ci to remove unmodified managed CI files.
+        wf.write_bytes(original)
+        self.cli("setup", "--platform", "local", "--prune-ci")
+        self.assertFalse(wf.exists())
+        self.assertFalse((self.root / ".github/workflows/description.yml").exists())
+        self.assertFalse((self.root / ".github/PULL_REQUEST_TEMPLATE.md").exists())
+        self.assertEqual(json.loads(self.profile.read_bytes())["platform"], "local")
+        self.cli("sync", "--check")
+
 
 if __name__ == "__main__":
     unittest.main()

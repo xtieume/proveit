@@ -110,7 +110,11 @@ or project files. Default to GitHub for an empty directory. Set
 `--platform gitlab` for private domains, `--platform both` for mirrors, or
 `--platform local` for local-only repositories that use the `pre-push` hook
 without GitHub/GitLab CI workflows (a local-only repo can opt into CI later with
-`--platform github`, `--platform gitlab`, or `--platform both`).
+`--platform github`, `--platform gitlab`, or `--platform both`). Switching an
+existing `github`, `gitlab`, or `both` repo in-place with `--platform local`
+detaches managed CI/template files while keeping them on disk; pass `--prune-ci`
+with `--platform local` to remove unmodified managed CI/template files instead
+(manually edited files are preserved and reported as conflicts).
 Preserve existing commands and policies. A simple GitLab include list is extended automatically. Otherwise merge
 `- local: "/.gitlab/proveit.yml"` into its top-level include list. Check stage
 compatibility and the merged pipeline before delivery. The local check only
